@@ -86,7 +86,7 @@ char    *VIprettyLang(VIewobj *vi, char *currentlang);
 #include "DAarray.h"
 
 typedef DynArray VIewArray;
-#define VIAnew(a)        (DAnew((a),VInew,VIinit,VIdestroy,VIcpy))
+#define VIAnew(a)        (DAnew((a),(void * (*)(void *)) VInew, (void (*)(void *)) VIinit, (void (*)(void *)) VIdestroy, (void (*)(void *, void *)) VIcpy))
 #define VIAinit(a)       (DAinit((a)))
 #define VIAgetTop(a)     (DAgetTop(a))
 #define VIAgetEntry(a,b) (VIewobj*)(DAgetEntry(a,b))

@@ -41,10 +41,10 @@ struct da_struct {
      int Top;
      int maxsize;
 
-     char * (*newfn)();
-     void   (*initfn)();
-     void   (*destroyfn)();
-     char * (*copyfn)();
+     void * (*newfn)(void *);
+     void   (*initfn)(void *);
+     void   (*destroyfn)(void *);
+     void   (*copyfn)(void *, void *);
 };
 
 typedef struct da_struct DynArray;
@@ -54,7 +54,12 @@ typedef struct da_struct DynArray;
 #define DAsetTop(a,b)     ((a)->Top=(b))
 #define DAgetNumitems(a)   ((a)->Top)
 
-DynArray *DAnew();
+DynArray * DAnew(
+  int size,
+  void * (*newfn)(void *),
+  void   (*initfn)(void *),
+  void   (*destroyfn)(void *),
+  void   (*copyfn)(void *, void *));
 void     DAdestroy(DynArray *da);
 void     DAinit(DynArray *da);
 void     DApush(DynArray *da, char *obj);
