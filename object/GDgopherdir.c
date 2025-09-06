@@ -301,7 +301,7 @@ GDsort(GopherDirObj *gd)
 
 void
 GDtoNet(GopherDirObj *gd, int sockfd, GSformat fmt, char *ticket, 
-	void (*prefcn)())
+	void (*prefcn)(GopherObj *, int))
 {
      int i;
      GopherObj *gs;

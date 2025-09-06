@@ -89,7 +89,7 @@ void         GDaddGS(GopherDirObj *gd, GopherObj *gs);
 void         GDaddGSmerge(GopherDirObj *gd, GopherObj *gs);
 void         GDsort(GopherDirObj *);
 void         GDtoNet(GopherDirObj *gd, int sockfd, GSformat fmt, char *ticket, 
-		     void (*prefcn)());
+		     void (*prefcn)(GopherObj *, int));
 void         GDplustoNet(GopherDirObj *gd, int sockfd, char **filter, 
 			 char *ticket);
 void         GDfromNet(GopherDirObj *gd, int sockfd, int (*eachitem)());

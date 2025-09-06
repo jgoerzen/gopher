@@ -60,9 +60,8 @@ void     DAdestroy(DynArray *da);
 void     DAinit(DynArray *da);
 void     DApush(DynArray *da, char *obj);
 char *   DApop(DynArray *da);
-void     DAsort(DynArray *da, int (*sortfn)());
+void     DAsort(DynArray *da, int (*sortfn)(GopherObj **, GopherObj **));
 void     DAgrow(DynArray *da, int size);
-void     DAsort(DynArray *da, int (*sortfn)());
 void     DAcpy(DynArray *dest, DynArray *orig);
 #endif
 
