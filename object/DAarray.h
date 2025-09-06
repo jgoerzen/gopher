@@ -41,7 +41,7 @@ struct da_struct {
      int Top;
      int maxsize;
 
-     void * (*newfn)(void *);
+     void * (*newfn)(void);
      void   (*initfn)(void *);
      void   (*destroyfn)(void *);
      void   (*copyfn)(void *, void *);
@@ -56,7 +56,7 @@ typedef struct da_struct DynArray;
 
 DynArray * DAnew(
   int size,
-  void * (*newfn)(void *),
+  void * (*newfn)(void),
   void   (*initfn)(void *),
   void   (*destroyfn)(void *),
   void   (*copyfn)(void *, void *));
@@ -64,7 +64,7 @@ void     DAdestroy(DynArray *da);
 void     DAinit(DynArray *da);
 void     DApush(DynArray *da, char *obj);
 char *   DApop(DynArray *da);
-void     DAsort(DynArray *da, int (*sortfn)(void **, void **));
+void     DAsort(DynArray *da, int (*sortfn)(const void *, const void *));
 void     DAgrow(DynArray *da, int size);
 void     DAcpy(DynArray *dest, DynArray *orig);
 #endif

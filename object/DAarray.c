@@ -63,7 +63,7 @@
 DynArray *
 DAnew(
   int size,
-  void * (*newfn)(void *),
+  void * (*newfn)(void),
   void   (*initfn)(void *),
   void   (*destroyfn)(void *),
   void   (*copyfn)(void *, void *))
