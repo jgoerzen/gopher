@@ -150,14 +150,14 @@ static int Oldsockfd = -1;
 boolean ControlCpressed = 0;
 jmp_buf Jmpenv;			/* Save environment for jump from ctrlc */
 
-RETSIGTYPE
+void
 controlc(int sig)
 {
      ControlCpressed = TRUE;
      reprimeControlc();
 }
 
-RETSIGTYPE
+void
 controlcJmp(int sig)
 {
      	Debug("controlcJmp",NULL);

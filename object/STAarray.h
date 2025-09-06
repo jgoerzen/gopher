@@ -46,7 +46,7 @@
 #include "DAarray.h"
 
 typedef DynArray StrArray;
-#define STAnew(a)        (DAnew((a),STRnew,STRinit,STRdestroy,STRcpy))
+#define STAnew(a)        (DAnew((a),(void * (*)(void)) STRnew, (void (*)(void *))STRinit, (void (*)(void *)) STRdestroy, (void (*)(void *, void *))STRcpy))
 #define STAinit(a)       (DAinit((a)))
 #define STAgetTop(a)     (DAgetTop(a))
 #define STAgetEntry(a,b) (String*)(DAgetEntry(a,b))
