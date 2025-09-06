@@ -63,10 +63,10 @@
 DynArray *
 DAnew(
   int size,
-  char * (*newfn)(),
-  void   (*initfn)(),
-  void   (*destroyfn)(),
-  char * (*copyfn)())
+  void * (*newfn)(void *),
+  void   (*initfn)(void *),
+  void   (*destroyfn)(void *),
+  void   (*copyfn)(void *, void *))
 {
      DynArray *temp;
      int i;
@@ -186,7 +186,7 @@ DApop(DynArray *da)
 }
 
 void 
-DAsort(DynArray *da, int (*sortfn)())
+DAsort(DynArray *da, int (*sortfn)(const void *, const void *))
 {
      char *moo;
 

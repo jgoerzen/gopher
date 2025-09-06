@@ -75,10 +75,10 @@ typedef struct url_struct Url;
 #define URLsetService(a,b)  ((a)->service=(b))
 
 #include "GSgopherobj.h"
-UrlServiceType URLgetService();
+UrlServiceType URLgetService(Url *url);
 
 Url  *URLnew();
-void  URLdestroy();
+void  URLdestroy(Url *url);
 void  URLfromGS(Url *url, GopherObj *gs, char *ticket);
 void  URLmakeHTML(Url *url);
 char *URLgetTransport(Url *url);

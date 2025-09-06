@@ -1230,7 +1230,6 @@ GSplusfromNet(GopherObj *gs, int fd)
 
 
 extern int readfield();
-extern int readline();
 
 #if 0
 static void

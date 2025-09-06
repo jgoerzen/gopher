@@ -137,7 +137,7 @@ void      BLaddText(Blockobj *bl, char *text);
 
 #include "DAarray.h"
 
-#define BLAnew(a)       (DAnew((a),BLnew,BLinit,BLdestroy,BLcpy))
+#define BLAnew(a)       (DAnew((a),(void * (*)(void *)) BLnew, (void (*)(void *)) BLinit, (void (*)(void *)) BLdestroy, (void (*)(void *, void *)) BLcpy))
 #define BLAinit(a)       (DAinit((a)))
 #define BLAgetTop(a)     (DAgetTop(a))
 #define BLAgetEntry(a,b) (Blockobj*)(DAgetEntry(a,b))
