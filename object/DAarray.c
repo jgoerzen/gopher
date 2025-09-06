@@ -63,7 +63,7 @@
 DynArray *
 DAnew(
   int size,
-  char * (*newfn)(),
+  GopherObj * (*newfn)(),
   void   (*initfn)(),
   void   (*destroyfn)(),
   char * (*copyfn)())
