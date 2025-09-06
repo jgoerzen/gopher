@@ -118,11 +118,9 @@
 
 #include "boolean.h"
 #include "STRstring.h"
-
-typedef struct g_struct GopherObj;
-
 #include "STAarray.h"
 
+typedef struct g_struct GopherObj;
 #include "BLblock.h"
 
 #include "VIews.h"
@@ -282,6 +280,7 @@ int       GSplusfromNet(GopherObj *gs, int fd);
 int       GSfromLink(GopherObj *, FileIO *,  char*, int, char *, char*);
 void      GStoLink(GopherObj *gs, int fd, BOOLEAN AddInfo);
 void      GScpy(GopherObj *dest, GopherObj *orig);
+void      GScpy();
 void      GSsetBlock(GopherObj *gs, char *blockname, char *text, boolean);
 void      GSsetURL(GopherObj *, char *url);
 void      GSsetAdmin(GopherObj *gs, char *admin);
@@ -314,8 +313,10 @@ void GStransmit(GopherObj *gs, int sockfd, char *search, char *, char *);
 void GSsendHeader(int, long);
 void GSsendErrorHeader(GopherObj *gs, int sockfd, int errortype, char *);
 int  GSrecvHeader(GopherObj *gs, int sockfd);
+void GStransmit();
 
 /******Gopher+ functions *******/
+void GSplusnew();
 void GSplusdestroy(GopherObj*);
 void GSplusInit(GopherObj*);
 void GSplustoNet(GopherObj *gs, int sockfd, char **filter, char *ticket);
