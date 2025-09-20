@@ -262,7 +262,7 @@ GDaddGS(GopherDirObj *gd, GopherObj *gs)
 #define sgn(a)	((a) == 0 ? 0 : (a) < 0 ? -1 : 1)
 
 static int
-GSqsortcmp(GopherObj **gs1, GopherObj **gs2)
+GSqsortcmp(const GopherObj **gs1, const GopherObj **gs2)
 {
      if (GSgetTitle(*gs1) == NULL)
 	  return(1);
@@ -295,7 +295,7 @@ void
 GDsort(GopherDirObj *gd)
 {
 
-     DAsort(gd->Gophers, GSqsortcmp);
+    DAsort(gd->Gophers, (int (*)(const void **, const void **)) GSqsortcmp);
 }
 
 

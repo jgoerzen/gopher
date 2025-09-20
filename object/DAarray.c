@@ -186,7 +186,7 @@ DApop(DynArray *da)
 }
 
 void 
-DAsort(DynArray *da, int (*sortfn)(const void *, const void *))
+DAsort(DynArray *da, int (*sortfn)(const void **, const void **))
 {
      char *moo;
 
