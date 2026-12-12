@@ -1,0 +1,49 @@
+# Build products and generated files.
+#
+# After changing this file, run
+#     git ls-files -ci --exclude-standard
+# to check that no tracked file is ignored.
+
+# Editors, patches, Python, and tags
+*~
+*.orig
+*.rej
+__pycache__/
+*.pyc
+.pytest_cache/
+/TAGS
+\#*
+
+# Compiler output
+*.o
+*.a
+/object/shared
+/gopher/gopher
+/gophfilt/gophfilt
+
+# Message catalogs
+/gopher/locales/*.cat
+
+# configure output.  The configure script is tracked.
+Makefile
+/Makefile.config
+/config.h
+/config.cache
+/config.log
+/config.status
+/stamp-h
+/stamp-h.in
+/autom4te.cache/
+
+# Debian package build
+/build-stamp
+/configure-stamp
+/getloadavg.c
+/debian/.debhelper/
+/debian/autoreconf.*
+/debian/debhelper-build-stamp
+/debian/files
+/debian/gopher/
+/debian/*.debhelper
+/debian/*.debhelper.log
+/debian/*.substvars
