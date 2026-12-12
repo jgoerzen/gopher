@@ -1,3 +1,11 @@
+gopher (3.0.19+nmu1) unstable; urgency=medium
+
+  * Non-maintainer upload.
+  * Build with -std=gnu17 to workaround FTBFS with GCC 15.
+    (Closes: #1096755)
+
+ -- Adrian Bunk <bunk@debian.org>  Thu, 02 Oct 2025 14:09:56 +0300
+
 gopher (3.0.19) unstable; urgency=medium
 
   * Fix GCC 14 compatibility.
