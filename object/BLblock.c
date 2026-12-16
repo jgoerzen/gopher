@@ -85,11 +85,11 @@
  */
 
 Blockobj *
-BLnew()
+BLnew(void)
 {
      Blockobj *temp;
 
-     temp = (Blockobj *) malloc(sizeof(Blockobj));
+     temp = (Blockobj *) STRalloc(NULL, sizeof(Blockobj));
      
      temp->btype = BLOCK_UNKNOWN;
      temp->Blockname = STRnew();
@@ -123,8 +123,9 @@ BLinit(Blockobj *bl)
 }
 
 /*
- * Calls the right destory fcn depending on the object in the union.
- * 
+ * Calls the right destory fcn depending on the object in the union, and sets
+ * the data type to BDATA_NONE.
+ *
  * wouldn't c++ be nice right here? :-)
  */
 
@@ -144,6 +145,7 @@ BLdatadestroy(Blockobj *bl)
      case BDATA_NONE:
           break;
      }
+     bl->datatype = BDATA_NONE;
 }
 
 /*
@@ -159,9 +161,16 @@ BLdestroy(Blockobj *bl)
 }
 
 
+/*
+ * Copy orig to dest, including the file name, text, or gopher reference.
+ */
+
 void
 BLcpy(Blockobj *dest, Blockobj *orig)
 {
+     if (dest == orig)
+	  return;
+
      BLsetName(dest,BLgetName(orig));
      dest->btype = orig->btype;
 
@@ -170,14 +179,48 @@ BLcpy(Blockobj *dest, Blockobj *orig)
 	  BLsetFile(dest, STRget(orig->data.filename));
 	  break;
      case BDATA_GREF:
-	  BLsetGref(dest, orig->data.gs);
+	  /* BLsetGref() destroys its argument, so don't give it
+	     orig->data.gs. */
+	  BLdatadestroy(dest);
+	  dest->data.gs = GSnew();
+	  GScpy(dest->data.gs, orig->data.gs);
+	  dest->datatype = BDATA_GREF;
 	  break;
      case BDATA_TEXT:
 	  BLsetText(dest, orig->data.text);
 	  break;
      case BDATA_NONE:
+	  BLdatadestroy(dest);
           break;
      }
+}
+
+/*
+ * Callbacks for DAarray that call the function of the same name without "DA"
+ */
+
+void *
+BLnewDA(void)
+{
+     return((void *) BLnew());
+}
+
+void
+BLinitDA(void *elem)
+{
+     BLinit((Blockobj *) elem);
+}
+
+void
+BLdestroyDA(void *elem)
+{
+     BLdestroy((Blockobj *) elem);
+}
+
+void
+BLcpyDA(void *dest, void *orig)
+{
+     (void) BLcpy((Blockobj *) dest, (Blockobj *) orig);
 }
 
 
@@ -224,7 +267,7 @@ BLgetLine(Blockobj *bl, int lineno)
  */
 
 void
-BLsetFile(Blockobj *bl, char *filename)
+BLsetFile(Blockobj *bl, const char *filename)
 {
      /** Reset data field and put in new values **/
 
@@ -263,7 +306,7 @@ BLsetText(Blockobj *bl, StrArray *sta)
  */
 
 void
-BLaddText(Blockobj *bl, char *text)
+BLaddText(Blockobj *bl, const char *text)
 {
      String   *tempstr;
 
@@ -279,6 +322,8 @@ BLaddText(Blockobj *bl, char *text)
 
 /*
  * Make the block a gopher-reference
+ *
+ * This copies gs and then destroys it, so don't use gs afterwards.
  */
 
 void
@@ -320,7 +365,7 @@ BLtoNet(Blockobj *bl, int fd, boolean showheader)
 
      case BDATA_GREF:
 	  writestring(fd, " ");
-	  GStoNet(bl->data.gs,fd, GSFORM_G0, NULL);
+	  GStoNet(bl->data.gs,fd);
 	  break;
 
      case BDATA_TEXT:
@@ -366,7 +411,7 @@ BLtoNet(Blockobj *bl, int fd, boolean showheader)
  */
       
 int
-BLfromNet(Blockobj *bl, int fd, char *blockname)
+BLfromNet(Blockobj *bl, int fd, const char *blockname)
 {
      char inputline[512];
      int err;
@@ -438,15 +483,17 @@ BLfromNet(Blockobj *bl, int fd, char *blockname)
 
 
 int
-BLAsearch(BlockArray *bla, char *bname)
+BLAsearch(BlockArray *bla, const char *bname)
 {
-     int i;
-     
+     int  i;
+     char *name;
+
      if (bla == NULL)
 	  return(-1);
 
      for (i=0; i<BLAgetTop(bla); i++) {
-	  if (strcmp(BLgetName(BLAgetEntry(bla,i)), bname)==0)
+	  name = BLgetName(BLAgetEntry(bla,i));
+	  if (name != NULL && strcmp(name, bname)==0)
 	       return(i);
      }
      

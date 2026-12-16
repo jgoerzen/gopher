@@ -166,7 +166,14 @@
 
 #ifndef compatible_h_
 #define compatible_h_
-#include <config.h>		/* Import autoconf variables */
+#include "config.h"		/* Import autoconf variables */
+
+/* For functions that never return */
+#ifdef __GNUC__
+#  define NORETURN __attribute__((noreturn))
+#else
+#  define NORETURN
+#endif
 
 
 /******************** get Unix standard definitions **/
@@ -185,11 +192,7 @@
 #  if defined(sequent) && defined(BADSIG)
 #    define SIG_ERR	    BADSIG
 #  else
-#    ifdef __STDC__
-#      define SIG_ERR         ((void (*) (int))-1)
-#    else
-#      define SIG_ERR         ((void (*) ())-1)
-#    endif        /* __STDC__ */
+#    define SIG_ERR         ((void (*) (int))-1)
 #  endif
 #endif        /* SIG_ERR */
 
@@ -233,7 +236,7 @@
 /********************* For tzset() */
 
 #if !defined(HAVE_TZSET)
-  void tzset();
+  void tzset(void);
 #endif
 
 /******************** For strcasecmp() */
@@ -271,13 +274,13 @@
 #     define   getdtablesize()	(_POSIX_OPEN_MAX)
 #    else
 #     define NEED_GETDTABLESIZE 1
-      int getdtablesize();
+      int getdtablesize(void);
 #    endif
 #   endif
 #  endif
 #else
 # define NEED_GETDTABLESIZE 1
-  int getdtablesize();
+  int getdtablesize(void);
 #endif
 /********************* For VMS */
 
@@ -289,18 +292,18 @@
 #  define unlink delete
 
 #  define fopen fopen_VMSopt
-   FILE *fopen_VMSopt();
+   FILE *fopen_VMSopt(char *name, char *mode);
 #ifndef __ALPHA
 #  define open open_VMSopt
-   int open_VMSopt();
+   int open_VMSopt(char *name, int flags, unsigned int mode);
 #endif
 
 #  if defined(UCX)
 #    define closenet close
 #  endif
 
-   FILE *fopen_VAR();
-   FILE *fopen_FIX();
+   FILE *fopen_VAR(char *name, char *mode);
+   FILE *fopen_FIX(char *name, char *mode);
 
 #else
    /* non-VMS systems don't need a special netclose either */
@@ -308,12 +311,6 @@
 
 #endif  /** VMS **/
 
-
-/**********  For linger setsockopt() ***/
-
-#if defined(linux) || defined(_SEQUENT_)
-#  define NO_LINGER
-#endif
 
 /********** For NeXTs **************/
 #ifdef NeXT

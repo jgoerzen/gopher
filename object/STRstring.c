@@ -61,6 +61,52 @@
 #include "STRstring.h"
 #include "String.h"
 #include "Malloc.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <limits.h>
+
+void (*STRnomem)(void) = NULL;
+
+/*
+ * Like malloc(), or realloc() if old isn't NULL, but ends the program if
+ * there is no memory or if size is greater than INT_MAX.
+ */
+
+void *
+STRalloc(void *old, size_t size)
+{
+     void *new = NULL;
+
+     /* String keeps the size in an int */
+     if (size <= INT_MAX)
+	  new = (old == NULL) ? malloc(size) : realloc(old, size);
+
+     if (new == NULL) {
+	  if (STRnomem != NULL)
+	       (*STRnomem)();
+	  fprintf(stderr, "Out of memory\n");
+	  exit(1);
+     }
+     return(new);
+}
+
+/*
+ * Like strdup(), but text can be NULL, and it ends the program if there is no
+ * memory.
+ */
+
+char *
+STRdupl(const char *text)
+{
+     char *new;
+
+     if (text == NULL)
+	  return(NULL);
+
+     new = STRalloc(NULL, strlen(text) + 1);
+     memcpy(new, text, strlen(text) + 1);
+     return(new);
+}
 
 /*
  * Make a new string, don't set anything for default yet.
@@ -71,7 +117,7 @@ STRnew(void)
 {
      String *temp;
 
-     temp = (String *) malloc(sizeof(String));
+     temp = (String *) STRalloc(NULL, sizeof(String));
      temp->data = NULL;
      temp->len = 0;
 
@@ -119,9 +165,9 @@ STRinit(String *st)
  */
 
 void
-STRset(String *st, char *str)
+STRset(String *st, const char *str)
 {
-     register int len;
+     size_t len;
 
      /* To set a null value, STRinit the item */
 
@@ -137,33 +183,15 @@ STRset(String *st, char *str)
      if (st->len < 0) 
 	  st->len = -st->len;
 
-     if (*str == '\0')
-	  len = 1;
-     else
-	  len = strlen(str)+1; /** Don't forget the '\0' **/
+     len = strlen(str) + 1;	/** Don't forget the '\0' **/
 
-     /* Uninitialized data... */
-
-     if (st->data == NULL) {
-	  st->data = (char *) malloc(sizeof(char*) * len);
-	  st->len = len;
+     if (st->data == NULL || (size_t) st->len < len) {
+	  st->data = STRalloc(st->data, len);
+	  st->len  = (int) len;
      }
-
-     /** Something's already there... **/
-
-     else if (STRsize(st) < len) {
-	  char *temp;
-
-	  temp = (char *) realloc(st->data, sizeof(char) * len);
-	  /*** Should check for NULL ... ***/
-	  if (temp == NULL)
-	       perror("realloc failed...");
-
-	  st->data = temp;
-	  st->len  = len;
-     }
-     /* space is ok and st->len is set, so copy in the new string */
-     strcpy(st->data, str);
+     /* space is ok and st->len is set, so copy in the new string.  str might
+	be a part of st->data. */
+     memmove(st->data, str, len);
 }
 
 /*
@@ -171,9 +199,9 @@ STRset(String *st, char *str)
  */
 
 String*
-STRcat(String *st, char *cp)
+STRcat(String *st, const char *cp)
 {
-     int len;
+     size_t len, size;
      char *temp;
 
      if (cp == NULL)
@@ -184,11 +212,12 @@ STRcat(String *st, char *cp)
 	  return(st);
      }
 
-     len = strlen(cp) + STRlen(st);
-
-     temp = (char *) malloc(sizeof(char) * len);
-     strcpy(temp, STRget(st));
-     strcat(temp, cp);
+     /* cp might be a part of st->data */
+     len  = strlen(st->data);
+     size = len + strlen(cp) + 1;
+     temp = STRalloc(NULL, size);
+     memcpy(temp, st->data, len);
+     memcpy(temp + len, cp, size - len);
 
      STRset(st, temp);
      
@@ -198,25 +227,37 @@ STRcat(String *st, char *cp)
 }
 
 
-int
-STRcmp(String *st1, String *st2)
-{
-     register char *cp1, *cp2;
-
-     cp1 = STRget(st1);
-     cp2 = STRget(st2);
-
-     if (cp1 == NULL) 
-	  return(- !0);
-     else if (cp2 == NULL)
-	  return( !0);
-     else
-	  return(strcmp(cp1, cp2));
-}
-     
 String*
 STRcpy(String *s1, String *s2)
 {
      STRset(s1, STRget(s2));
      return(s1);
+}
+
+/*
+ * Callbacks for DAarray that call the function of the same name without "DA"
+ */
+
+void *
+STRnewDA(void)
+{
+     return((void *) STRnew());
+}
+
+void
+STRinitDA(void *elem)
+{
+     STRinit((String *) elem);
+}
+
+void
+STRdestroyDA(void *elem)
+{
+     STRdestroy((String *) elem);
+}
+
+void
+STRcpyDA(void *dest, void *orig)
+{
+     (void) STRcpy((String *) dest, (String *) orig);
 }

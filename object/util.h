@@ -63,40 +63,73 @@
 
 #include <string.h>
 #include "config.h"
+#include "boolean.h"
 
 /*
  * Definitions of stuff in util.c
  */
 int    readn(int fd, char *ptr, int nbytes);
-int    writen(int fd, char *ptr, int nbytes);
-int    writestring(int, char*);
+int    writen(int fd, const char *ptr, int nbytes);
+int    writestring(int, const char*);
 int    readrecvbuf(int sockfd, char *buf, int len);
 int    readline(int fd, char *ptr, int maxlen);
 int    readtoken(int fd, char *ptr, int maxlen, char zechar);
+int    readtext(int fd, char *ptr, int maxlen, boolean *eol);
 int    sreadword(char *input, char *output, int maxlen);
+void   readreset(void);
 void   ZapCRLF(char * );
 void   Fromhexstr(char * , char *);
-void   Tohexstr(char *input, char *output);
-void   Hexall(char *input, char *output);
+void   Tohexstr(const char *input, char *output);
 #ifndef HAVE_STRCASESTR
 char   *strcasestr(char *inputline, char *match);
 #endif
 char   *skip_whitespace(char *);
 
+/*
+ * Mark a case that's meant to fall through, for compilers that warn about it
+ */
+#if defined(__has_attribute)
+#  if __has_attribute(fallthrough)
+#    define G_FALLTHROUGH __attribute__((fallthrough))
+#  endif
+#endif
+#ifndef G_FALLTHROUGH
+#  define G_FALLTHROUGH do { } while (0)
+#endif
+
 /* 
  * Interrupt stuff
  */
-#include "boolean.h"
+#include "compatible.h"
 #include <setjmp.h>
+#include <signal.h>
 
-extern boolean ControlCpressed;
-extern jmp_buf Jmpenv;
+/*
+ * Like setjmp() and longjmp(), but these restore the signal mask too, or else
+ * SIGINT would stay blocked after we jump out of controlcJmp().
+ */
+#ifdef VMS
+typedef jmp_buf CtrlcJmpbuf;
+#define CTRLCsetjmp(env)     setjmp(env)
+#define CTRLClongjmp(env, n) longjmp(env, n)
+#else
+typedef sigjmp_buf CtrlcJmpbuf;
+#define CTRLCsetjmp(env)     sigsetjmp(env, 1)
+#define CTRLClongjmp(env, n) siglongjmp(env, n)
+#endif
+
+/*
+ * While controlcJmp() is the SIGINT handler, Jmpenv has to belong to a
+ * function that hasn't returned yet.  So call CTRLCsetjmp(Jmpenv) before
+ * installing it, and reprimeControlc() before returning.
+ */
+extern volatile sig_atomic_t ControlCpressed;
+extern CtrlcJmpbuf Jmpenv;
 
 void	controlc(int sig);
-void 	controlcJmp(int sig);
+NORETURN void controlcJmp(int sig);
 int     interruptable_read(int fd, char *ptr, int nbytes);
 
-int	primeControlc();
-void	reprimeControlc();
+void	reprimeControlc(void);
 
 #endif /* __GOPHER_UTIL_H__ */

@@ -1,4 +1,6 @@
-$
+$ codeset=ISO-8859-1
+$set 1
+$ 
 $ Translation by Francesco Brunetta <Brunetta@CC.Uniud.It>
 $             23-SEP-1994 (Gopher Client for VMS, 2.0-16)
 $             Last upd.  04-MAY-1995 (Gopher Client for VMS 2.1.2)
@@ -9,20 +11,20 @@ $   Note:  is  my humble opinion that literal translation of some few words
 $   (like "bookmark", "file" and "server") is not always  fair.  So  I
 $   choose  to let them in English language. If you need, here's some
 $   literal translation:
-$
+$ 
 $        Bookmark ............... Segnalibro
 $        File    ................ Archivio
 $        Server  ................ Servitore, Servente
 $        Directory .............. Elenco, Direttorio
-$
+$ 
 $   Some  other  word  has been translated not litterally, in order to make
 $   messages more  readable  (for  examples:  'client'  was  translated  to
 $   "Applicazione", although a literal translation would be: "Cliente").
 $   -------------------------------------------------------------------
-$
-$
+$ 
+$ 
 $ Welcome message...
-$
+$ 
 
 $quote "
 
@@ -37,12 +39,12 @@ $quote "
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "Non posso accedere al file di configurazione di Gopher!!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 9 "Utilizzo: %s [-sSbDr] [-T type] [-p path] [-t title] [hostname port]+\n"
 10 "     -s      modalita` sicurezza, utenti senza proprio codice d'accesso\n"
@@ -54,9 +56,9 @@ $
 16 "     -r      Utente remoto\n"
 17 "     -D      Modalita` ricerca errori\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "Aiuto per la paginazione"
 19 "u, ^G, SINISTRA : Ritorno al menu"
@@ -83,9 +85,9 @@ $
 32 "Configurazione Comandi per Stampa"
 33 "Definizione nuovi tipi di elemento"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "Attenzione!!!!!, stai per abbandonare il programma"
 35 "Internet Gopher e per connetterti ad un altro host."
 36 "Se hai problemi premi insieme i tasti Ctrl e"
@@ -94,22 +96,22 @@ $
 39 "Connessione a %.40s, porta %d usando %s."
 40 "Connessione a %.40s usando %s."
 41 "Usa il codice d'accesso \"%.40s\" per accedere al sistema"
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "Attenzione!!!!!, stai per abbandonare l'applicazione GOPHER"
 43 "e connetterti a un lettore HTML. Usa l'Aiuto del lettore HTML"
 44 "se non hai familiarita` con i suoi comandi."
 45 "All'uscita dal lettore, tornerai automaticamente"
 46 "all'applicazione Gopher."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "Spiacente, questa applicazione non supporta HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "Spiacente, non riesco a trovare un amministratore per questo elemento"
 
 $ 
@@ -267,9 +269,9 @@ $
 198 "[Aiuto: ^-]  [Annulla: ^G]"
 199 "[Cicla i valori: Space]  [Mostra i Valori: l]"
 200 "Scegli un elemento"
-$
+$ 
 $ Choose menu..
-$
+$ 
 201 "Come usare questo modulo"
 202 "^G        : Annulla"
 203 "Down, ^N  : Vai al prossimo elemento"
@@ -289,7 +291,7 @@ $
 217 "Testo"
 $ 
 $ Default language/region gopher+ view to choose
-$
+$ 
 218 "Una nuova configurazione e` disponibile. La carico?"
 219 "Stampante di sistema di default"
 220 "Stampante ANSI"
@@ -298,32 +300,32 @@ $
 $ Default language/region gopher+ view to choose
 
 222 "It_IT"
-$
+$ 
 $  Multilingual HELP files are now possible
 $			If CONF.H defines GOPHERHELP_SECURE, make sure you
 $			have a separate file for secure users' help that 
 $			doesn't document features they're not allowed to use.
 $  For VMS:
-$
+$ 
 223 "GopherP_Dir:gopher_hlp.It"
 224 "GopherP_Dir:gopher_hlp_secure.It"
-$
+$ 
 $  For Unix:
-$
+$ 
 225 "/usr/local/lib/gopher.hlp.It"
 226 "/usr/local/lib/gopher.hlp_secure.It"
-$
+$ 
 $ Gripe Enhancements
-$
+$ 
 227 "Spiacente, non posso inviare commenti in modalita` sicurezza"
 228 "Non posso inviare messaggi per Posta a un indirizzo nullo..."
 229 "Relativamente ai seguenti elementi Gopher:\n"
 230 "A"
 231 "<Ultima Linea>"
 
-$
+$ 
 $ A message that asks the User if they speak this language..
-$
+$ 
 232 "Parliamo italiano?"
 
 233 " Sto scaricando  %d bytes"
@@ -331,15 +333,15 @@ $
 235 "       2400bps: %d minuti\n"
 236 "      14400bps: %d minuti\n\n"
 
-$
+$ 
 $ Add to post-pager option list in SecureMode and NoShellMode
-$
+$ 
 237 ", %sD%s per Scaricare:"
 238 ", <D> per Scaricare:"
 
-$
+$ 
 $ A message for when there is no language choice..
-$
+$ 
 239 "Spiacente, nessun linguaggio da scegliere"
 
 

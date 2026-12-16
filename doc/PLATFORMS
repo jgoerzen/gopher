@@ -29,8 +29,6 @@ Linux/ppc 2.4 (Debian sid)   3.0.3  OK -- John Goerzen <jgoerzen@complete.org>
 Linux/i386 ?.? (Slackware)   3.0.1  
 
 MacOSX/ppc 10.1 (Darwin)     3.0.4  use gnumake instead of gmake
-                                    Build on UFS partition
-                                    SEE NOTES BELOW
                                     OK -- John Goerzen <jgoerzen@complete.org>
 
 NetBSD/i386 1.5ZA (-current) 3.0.4  verified for each release by jgoerzen
@@ -44,16 +42,3 @@ If you want to use gopher on older platforms (VMS, Ultrix, etc), please
 check out the UMN gopher 2.3.1 distribution.  Gopher 3 is not currently
 supporting VMS, though we have not removed the VMS support from the tree. 
 (VMS hackers: help us out!)
-
- ** Special notes for Mac OS X / Darwin:
-
-Darwin appears to have some compatibility problems.  Note that you must have
-the developer pack installed to build gopher.  You must also use gnumake
-instead of make.
-
-Now here's the kicker -- If you are building on a HFS+ partition rather than
-a UFS one, the case-insensitivity in the operating system can cause
-problems.  Build instead on a UFS partition.  You can try this by using the
-Disk Copy tool to create a UFS playground within your HFS partition.  Untar
-the gopher source tree on this UFS volume and build it there.  Clint Paden
-<clint.paden@vanderbilt.edu> reports that this will work.

@@ -93,6 +93,7 @@ $ cc daarray.c
 $ cc gdgopherdir.c
 $ cc gsgopherobj.c
 $ cc strstring.c
+$ cc bufcopy.c
 $ cc util.c
 $ cc blblock.c
 $ cc VIews.c

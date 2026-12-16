@@ -505,29 +505,58 @@ static	CursesObj	*LangScreen = NULL;
 #include "Malloc.h"
 #include "patchlevel.h"
 
+#ifndef HAVE_UNISTD_H
+extern char *optarg;
+extern int optind;
+#endif
+
 #ifdef HAVE_TIME_H
 #  include <time.h>
 #endif /* HAVE_TIME_H */
 
-void describe_gopher(char *banner, GopherStruct *ZeGopher, FILE *gripefile);
-extern int  twirl(void);
+void describe_gopher(const char *banner, GopherStruct *ZeGopher,
+		     FILE *gripefile);
+
+
+/*
+** Check that a host name is safe to put on a command line.  It can't be
+** empty, start with a "-", or have characters that don't belong in a host
+** name or an IP address.
+*/
+
+static boolean
+HostnameOK(char *host)
+{
+     return(host != NULL && *host != '\0' && *host != '-' &&
+	    host[strspn(host, "abcdefghijklmnopqrstuvwxyz"
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+			"0123456789.-_:%")] == '\0');
+}
 
 
 /*
 ** Open a connection to another host using telnet or tn3270
 */
 
-void
+static void
 do_tel_3270(GopherStruct *ZeGopher)
 {
-     char *Dialogmess[9];
+     const char *Dialogmess[9];
 
      char sMessage1[128];
      char sMessage2[128];
 
-     char sTelCmd[128];
+     const char *sTelCmd;
+     char portarg[32];
+     char *args[2];
      
      char *cp;
+
+     /* The host name comes from the server */
+     if (!HostnameOK(GSgetHost(ZeGopher))) {
+	  CursesErrorMsg("The host name is not valid");
+	  return;
+     }
 
      /* retrieve the gopher information for the telnet command*/
 
@@ -546,19 +575,21 @@ do_tel_3270(GopherStruct *ZeGopher)
      Dialogmess[4] = "";
      
      if (GSgetPort(ZeGopher) != 0)
-	  sprintf(sMessage1,Gtxt("Connecting to %.40s, port %d using %s.",39), 
+	  snprintf(sMessage1, sizeof(sMessage1),
+		  Gtxt("Connecting to %.40s, port %d using %s.",39),
 		  GSgetHost(ZeGopher),GSgetPort(ZeGopher), 
 		  (GSgetType(ZeGopher) == A_TN3270) ? "tn3270" : "telnet");
      else
-	  sprintf(sMessage1, Gtxt("Connecting to %.40s using %s.",40),
+	  snprintf(sMessage1, sizeof(sMessage1),
+		  Gtxt("Connecting to %.40s using %s.",40),
 		  GSgetHost(ZeGopher),
 		  (GSgetType(ZeGopher) == A_TN3270) ? "tn3270" : "telnet");
 
      Dialogmess[5] = sMessage1;
 
      cp = GSgetPath(ZeGopher);
-     if (*cp != '\0')
-	  sprintf(sMessage2,
+     if (cp != NULL && *cp != '\0')
+	  snprintf(sMessage2, sizeof(sMessage2),
 		  Gtxt("Use the account name \"%.40s\" to log in",41),
 		  GSgetPath(ZeGopher));
      else
@@ -568,41 +599,41 @@ do_tel_3270(GopherStruct *ZeGopher)
      Dialogmess[7] = sMessage2;
      Dialogmess[8] = NULL;
 
+     /*** Get the command.  The host name and the port are arguments ***/
+     sTelCmd = RCgetDisplaycmd(GlobalRC, (GSgetType(ZeGopher) == A_TN3270) ?
+			       "Terminal/tn3270" : "Terminal/telnet");
+     if (sTelCmd == NULL) {
+	  CursesErrorMsg(
+	       Gtxt("No display command is mapped to this view!",113));
+	  return;
+     }
+
+     args[0] = args[1] = NULL;
+     if (GSgetPort(ZeGopher) != 0 && GSgetPort(ZeGopher) != 23) {
+	  /* The buffer has room for any int */
+#if defined(VMS) && (defined(MULTINET) || defined(CMUIP))
+	  (void) BUFprintf(portarg, sizeof(portarg), "/PORT=%d",
+			   GSgetPort(ZeGopher));
+#else
+	  (void) BUFprintf(portarg, sizeof(portarg), "%d",
+			   GSgetPort(ZeGopher));
+#endif
+	  args[0] = portarg;
+     }
+
      if (CURDialog(CursesScreen, GSgetTitle(ZeGopher), Dialogmess) <0)
 	  return;
 
      CURexit(CursesScreen);
 
-     if (GSgetType(ZeGopher) == 'T') {
-	  /**** A TN3270 connection ****/
-	  RCdisplayCommand(GlobalRC, "Terminal/tn3270", GSgetHost(ZeGopher),
-			   sTelCmd);
-
-     } else {
-
-	  RCdisplayCommand(GlobalRC, "Terminal/telnet", GSgetHost(ZeGopher), 
-			   sTelCmd);
-     }
-
-     if (GSgetPort(ZeGopher) != 0 && GSgetPort(ZeGopher) != 23) 
-#if defined(VMS) && (defined(MULTINET) || defined(CMUIP))
-	  sprintf(sTelCmd+strlen(sTelCmd),
-		  "/PORT=%d", GSgetPort(ZeGopher));
-#else
-     sprintf(sTelCmd+strlen(sTelCmd), " %d", GSgetPort(ZeGopher));
-#endif
-     
-     CURexit(CursesScreen);
-
 #ifdef Telnet_Trace
-     Telnet_Trace(sTelCmd, ZeGopher);
+     Telnet_Trace((char *) sTelCmd, ZeGopher);
 #endif
-     FIOsystem(sTelCmd);
+     FIOsystemargs(sTelCmd, GSgetHost(ZeGopher), args);
+     CURdiscardInput();
      printf("\n\n");
-     printf(Gtxt("\nPress <RETURN> to continue",120));
+     fputs(Gtxt("\nPress <RETURN> to continue",120), stdout);
      fflush(stdout);
-     fflush(stdin);
-     fflush(stdin);
      (void) getchar();
      CURenter(CursesScreen);
      return;
@@ -626,9 +657,7 @@ do_tel_3270(GopherStruct *ZeGopher)
 */
 
 int
-trace_telnet(msg, gs)
-  char *msg;
-  GopherObj *gs;
+trace_telnet(char *msg, GopherObj *gs)
 {
      static boolean inited = FALSE;
      char *url = "";
@@ -656,7 +685,7 @@ trace_telnet(msg, gs)
 int
 Telnet_Trace(char *sTelCmd, GopherStruct *ZeGopher)
 {
-	char	text[255];
+	char	text[256];	/* 255 bytes from SYS$TRNLNM() */
         int	l;
 static	int	buf_len;
 static	int	i;
@@ -692,17 +721,17 @@ static
 	text[buf_len] = '\0';
 	if (strcmp(text,GSgetHost(ZeGopher))==0) {
 	    /* Log this session */
-	    text[sprintf(text," *-%.*s>",iLevel,
-			"-------------------------------")]='\0';
+	    (void) BUFprintf(text, sizeof(text), " *-%.*s>",iLevel,
+			"-------------------------------");
 	    trace_telnet(text,ZeGopher);
 	    if(GDgetLocation(CurrentDir) != NULL) {
-		text[sprintf(text," + %.*s ",iLevel,
-			    "                               ")]='\0';
+		(void) BUFprintf(text, sizeof(text), " + %.*s ",iLevel,
+			    "                               ");
 		trace_telnet(text,GDgetLocation(CurrentDir));
 	    }
 	    for (l = iLevel; l>0; l--) {
-		text[sprintf(text," +%.*s>",l,
-			"-------------------------------")]='\0';
+		(void) BUFprintf(text, sizeof(text), " +%.*s>",l,
+			"-------------------------------");
 		trace_telnet(text, GDgetEntry(OldDirs[l-1], 
 				    GDgetCurrentItem(OldDirs[l-1])-1));
 	    }
@@ -715,27 +744,74 @@ static
 #endif
 
 
-void
+/*
+ * Check a mail address from a server.  The mail command takes things that
+ * start with characters like "-", "|", "+", or "/" as options, commands, or
+ * file names.
+ */
+
+static boolean
+MailAddressOK(char *address)
+{
+     const char *first = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	  "0123456789_";
+     const char *others = "%.@!-+=";
+     char *cp;
+
+     if (*address == '\0' || strchr(first, *address) == NULL)
+	  return(FALSE);
+
+     for (cp = address; *cp != '\0'; cp++)
+	  if (strchr(first, *cp) == NULL && strchr(others, *cp) == NULL)
+	       return(FALSE);
+
+     return(TRUE);
+}
+
+
+/*
+ * Free the address and the lines of the form from Gripe()
+ */
+
+static void
+Gripe_free(char **gripemess, char *email)
+{
+     int i;
+
+     for (i = 3; i < 15; i++)
+	  free(gripemess[i]);
+     free(email);
+}
+
+
+static void
 Gripe(GopherObj *gs)
 {
-     char *gripeprompt[15];
+     const char *gripeprompt[15];
      char *gripemess[15];
      char *cp = NULL;
-     char  email[128], version[128];
+     char  *email, version[128];
      int   i, j;
      char *mailargv[3];
+#ifndef VMS
+     static char mailprog[] = MAIL_COMMAND;
+#endif
      FileIO *fio;
 
 #ifdef VMS
-     char mailcmd[256],
+     char mailcmd[1024];
      FILE *f;
      char MailAddress[512], *tmpfilename;
+     boolean fits;
 #endif
 
      GSgetginfo(gs, TRUE);
 
-     if (GSisGplus(gs) && (GSgetAdmin(gs) != NULL))
-	  cp = strchr(GSgetAdmin(gs),'<');
+     if (GSisGplus(gs)) {
+	  cp = GSgetAdmin(gs);
+	  if (cp != NULL)
+	       cp = strchr(cp, '<');
+     }
 
      /* at this point cp is NULL if (and hopefully only if)
       * the item is not Gopher+, there is no Admin for the item,
@@ -764,24 +840,39 @@ Gripe(GopherObj *gs)
 	  }
      }
 
-     strncpy(email, cp+1, sizeof(email));
+     if ((email = CURinputline(cp+1)) == NULL) {
+	  CursesErrorMsg("Out of memory");
+	  return;
+     }
      cp = strrchr(email, '>');
-     if (cp != NULL)
-	  *cp = '\0';
+     if (cp == NULL
+#ifndef MODIFIABLE_GRIPE_TO
+	 || cp == email
+#endif
+	 ) {
+	  CursesErrorMsg(
+	       Gtxt("Can't find an administrator for this item, sorry!",48));
+	  free(email);
+	  return;
+     }
+     *cp = '\0';
 
-#define ACHARS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789%.@!-_"
-		    
-     if (SecureMode || NoShellMode)
-	  if ( strspn(email, ACHARS) != strlen(email)||
-	      *email == '-') {
-		  CursesErrorMsg("Can't find an administrator for this item, sorry!");
-		  return;
-	  }
+#ifdef MODIFIABLE_GRIPE_TO
+     if (*email != '\0' && !MailAddressOK(email)) {
+#else
+     if (!MailAddressOK(email)) {
+#endif
+	  CursesErrorMsg(
+	       Gtxt("Can't find an administrator for this item, sorry!",48));
+	  free(email);
+	  return;
+     }
 
      /** Empty out the array **/
      for (i=3; i< 15; i++) {
-	  cp = (char *) malloc(sizeof(char) * COLS);
-	  bzero(cp,COLS*sizeof(char));
+	  cp = CURinputline("");
+	  if (cp == NULL)
+	       perror("Out of memory"), CleanupandExit(-1);
 	  gripeprompt[i] = "";
 	  gripemess[i] = cp;
      }
@@ -811,43 +902,59 @@ Gripe(GopherObj *gs)
      gripeprompt[14] = NULL;
 
      if (CURRequest(CursesScreen, GSgetAdmin(gs), gripeprompt, gripemess)!=0) {
+	  Gripe_free(gripemess, email);
 	  return;
      }
      if (strlen(gripemess[3]) == 0) {
-	  CursesErrorMsg(Gtxt("Cannot send, no subject...",228));
+	  CursesErrorMsg(Gtxt("Cannot send, no subject...",240));
+	  Gripe_free(gripemess, email);
 	  return;
      }
      for (i=4, j=0; i<14; i++)
-	  j += strlen(gripemess[i]);
+	  j += (int) strlen(gripemess[i]);
      if (j < 20) {
-	  CursesErrorMsg(Gtxt("Cannot send, message too small...",228));
+	  CursesErrorMsg(Gtxt("Cannot send, message too small...",241));
+	  Gripe_free(gripemess, email);
 	  return;
      }
 
 #ifdef MODIFIABLE_GRIPE_TO
-     if (strlen(strcpy(email,gripemess[2])) == 0) {
-	CursesErrorMsg(Gtxt("Cannot send mail to null address...",228));
+     if (!MailAddressOK(email)) {
+	if (*email == '\0')
+	     CursesErrorMsg(Gtxt("Cannot send mail to null address...",228));
+	else
+	     CursesErrorMsg("The address is not valid");
+	Gripe_free(gripemess, email);
 	return;
      }
 #endif
 #ifdef VMS
      if ((strchr(email, '@') != NULL) && (strchr(email, '\"') == NULL))
-	   sprintf(MailAddress, MAIL_ADRS, email);
+	   fits = BUFprintf(MailAddress, sizeof(MailAddress), MAIL_ADRS, email);
      else
-	   strcpy(MailAddress, email);
+	   fits = BUFcopy(MailAddress, sizeof(MailAddress), email);
 
-     tmpfilename = tempnam(NULL,NULL);
-
-     if ((f = fopen(tmpfilename, "w")) == NULL) {
-	  CursesErrorMsg(Gtxt("Cannot send mail...",53));
+     if (!fits) {
+	  CursesErrorMsg("The address is too long");
+	  Gripe_free(gripemess, email);
 	  return;
      }
 
-     sprintf(mailcmd, "%s/subject=\"%.70s\" %s %s",
-           MAIL_COMMAND, gripemess[3], tmpfilename, MailAddress);
+     tmpfilename = tempnam(NULL,NULL);
+
+     if (tmpfilename == NULL ||
+	 !BUFprintf(mailcmd, sizeof(mailcmd), "%s/subject=\"%.70s\" %s %s",
+		    MAIL_COMMAND, gripemess[3], tmpfilename, MailAddress) ||
+	 (f = fopen(tmpfilename, "w")) == NULL) {
+	  CursesErrorMsg(Gtxt("Cannot send mail...",53));
+	  free(tmpfilename);
+	  Gripe_free(gripemess, email);
+	  return;
+     }
+
      free(gripemess[3]);
 #ifdef DESCRIBE_GOPHER_GRIPE
-     fprintf(f, Gtxt("Regarding the following Gopher item:\n",229));
+     fputs(Gtxt("Regarding the following Gopher item:\n",229), f);
      describe_gopher(" ",
 		    GDgetEntry(CurrentDir, GDgetCurrentItem(CurrentDir)-1),
 			f);
@@ -877,7 +984,7 @@ Gripe(GopherObj *gs)
      CURenter(CursesScreen);
 #else
 
-     mailargv[0] = MAIL_COMMAND;
+     mailargv[0] = mailprog;
      mailargv[1] = email;
      mailargv[2] = NULL;
 
@@ -885,6 +992,7 @@ Gripe(GopherObj *gs)
 
      if (fio == NULL) {
 	  CursesErrorMsg(Gtxt("Cannot send mail...",53));
+	  Gripe_free(gripemess, email);
 	  return;
      }
 
@@ -915,13 +1023,17 @@ Gripe(GopherObj *gs)
      }
 
      FIOwritestring(fio, "\n[Sent from within the ");
-     sprintf(version, Gtxt("Internet Gopher Information Client v%s.%s.%d",102),
+     (void) BUFprintf(version, sizeof(version),
+		 Gtxt("Internet Gopher Information Client v%s.%s.%d",102),
 	     GOPHER_MAJOR_VERSION, GOPHER_MINOR_VERSION, PATCHLEVEL);
      FIOwritestring(fio, version);
      FIOwritestring(fio, "]\n");
 
-     FIOclose(fio);
+     /* The result is negative if there's no exit status */
+     if (FIOclose(fio) > 0)
+	  CursesErrorMsg(Gtxt("Cannot send mail...",53));
 #endif
+     free(email);
 }
 
 /*
@@ -930,18 +1042,20 @@ Gripe(GopherObj *gs)
 ** make a copy if they want to call do_index multiple times.
 */
 
-char* do_index(GopherObj *ZeGopher)
+static char *
+do_index(GopherObj *ZeGopher)
 {
      static char *inputline = NULL;
-     static char *prompt[2];
+     static const char *prompt[2];
      static char *response[2];
+     char *cp;
 
-     if (inputline == NULL) {
-	  inputline = (char *) malloc(sizeof(char)*256);
-	  if (inputline == NULL)
-	       perror("Out of memory"), CleanupandExit(-1);
-	  *inputline = '\0';
-     }
+     /* Offer the words of the last search */
+     cp = CURinputline(inputline);
+     if (cp == NULL)
+	  perror("Out of memory"), CleanupandExit(-1);
+     free(inputline);
+     inputline = cp;
 
      prompt[0] = Gtxt("Words to search for",55);
      prompt[1] = NULL;
@@ -960,58 +1074,36 @@ char* do_index(GopherObj *ZeGopher)
 
 
 /*
- * this procedure just retrieves binary data from the socket and
- * pumps it into a "play" process.
- */
-
-#define BUFSIZE 1400  /* A pretty good value for ethernet */
-
-#ifndef VMS
-void
-suck_sound(int sockfd)
-{
-     FileIO *Play;
-     int j;
-     char buf[BUFSIZE];
-     char playCmd[BUFSIZE];
-
-     if (!RCdisplayCommand(GlobalRC, "Audio/basic", "", playCmd) ||
-         !strncasecmp(playCmd, "- none -", 8) ||
-	 playCmd == NULL || playCmd[0] == '\0') {
-	  /*** Hey! no play command, bummer ***/
-	  /** We're forked at this point, and we can't display anything.. **/
-	  /*	  CursesErrorMsg(Gtxt("Sorry, this machine doesn't support sounds",159));*/
-
-	  return;
-     }
-     
-     Play = FIOopenCmdline(playCmd, "w");
-
-     
-     while(1) {
-          j = read(sockfd, buf, BUFSIZE);
-	  
-	  if (j == 0)
-	       break;
-	  
-	  FIOwriten(Play, buf, j);
-     }
-}
-#endif
-
-/*
  * fork off a sound process to siphon the data across the net.
  * So the user can listen to tunage while browsing the directories.
  */
 
-void
+#define BUFSIZE 1400  /* A pretty good value for ethernet */
+
+static void
 do_sound(GopherStruct *ZeGopher)
 {
 #ifdef VMS
      CursesErrorMsg(Gtxt("Sorry, this machine doesn't support sounds",159));
 #else
-     int sockfd;
-     BOOLEAN Waitforchld = FALSE;
+     char   playCmd[RCCOMMANDSIZE];
+     char   buf[BUFSIZE];
+     char   *command = playCmd;
+     FileIO *Play;
+     int    sockfd, pid, j;
+
+     if (RCdisplayCommand(GlobalRC, "Audio/basic", "", playCmd,
+			  sizeof(playCmd))) {
+	  (void) CutAmpersand(playCmd);
+	  if (*command == '|')
+	       command++;
+	  command = skip_whitespace(command);
+     }
+     if (*command == '\0' || strncasecmp(command, "- none -", 8) == 0) {
+	  CursesErrorMsg(
+	       Gtxt("Sorry, this machine doesn't support sounds",159));
+	  return;
+     }
 
      if ((sockfd = GSconnect(ZeGopher)) <0) {
 	  check_sock(sockfd, GSgetHost(ZeGopher), GSgetPort(ZeGopher));
@@ -1020,28 +1112,94 @@ do_sound(GopherStruct *ZeGopher)
 
      /** Send out the request **/
      GStransmit(ZeGopher, sockfd, NULL, NULL, NULL);
-     
-     /** Okay, it's cool, we can fork off **/
 
-     if (SOUNDCHILD != 0)
-	  Waitforchld = TRUE;
-
-     if ( (SOUNDCHILD = fork()) < 0)
-	  ;/* Fork Error */
-     
-     else if (SOUNDCHILD == 0) {  /* Child Process */
-	  suck_sound(sockfd);
-	  exit(0);
+     pid = BackgroundProcess();
+     if (pid == 0) {
+	  Play = FIOopenCmdline(command, "w");
+	  if (Play != NULL) {
+	       while ((j = (int) read(sockfd, buf, BUFSIZE)) > 0)
+		    if (FIOwriten(Play, buf, j) != j)
+			 break;
+	       FIOclose(Play);
+	  }
+	  _exit(0);
      }
-     
-     /* Parent Process */
-     
+
      closenet(sockfd);
-     return;
+     if (pid < 0)
+	  CursesErrorMsg("Fork Error!");
 #endif  /* not VMS */
 }
 
 
+#ifndef VMS
+/*
+ * Fetch an item and run the display command for it in the background.  If the
+ * command starts with "|" it reads the item from standard input.  Otherwise
+ * it gets a temporary file, which the background process removes afterwards.
+ *
+ * We connect to the server here, so that errors can be shown.
+ */
+
+static void
+showbackground(GopherObj *ZeGopher, const char *view, const char *command)
+{
+     char    filecmd[RCCOMMANDSIZE];
+     char    *tmpname = NULL;
+     FILE    *f = NULL;
+     int     sockfd, pid;
+     boolean ok;
+
+     if (*command != '|') {
+	  f = FIOmktemp("/tmp", &tmpname);
+	  if (f == NULL) {
+	       CursesErrorMsg("Couldn't make a temporary file");
+	       return;
+	  }
+	  if (!RCdisplayCommand(GlobalRC, view, tmpname, filecmd,
+				sizeof(filecmd))) {
+	       CursesErrorMsg("The command is too long");
+	       fclose(f);
+	       unlink(tmpname);
+	       free(tmpname);
+	       return;
+	  }
+	  (void) CutAmpersand(filecmd);
+     }
+
+     sockfd = GSopenfile(ZeGopher, view);
+     pid = (sockfd < 0) ? -1 : BackgroundProcess();
+
+     if (pid == 0) {
+	  if (f == NULL) {
+	       f = popen(command + 1, "w");
+	       if (f != NULL) {
+		    (void) GSreceive(ZeGopher, sockfd, f, view, NULL);
+		    pclose(f);
+	       }
+	  } else {
+	       ok = GSreceive(ZeGopher, sockfd, f, view, NULL);
+	       if (fclose(f) == 0 && ok)
+		    FIOsystem(filecmd);
+	       unlink(tmpname);
+	  }
+	  _exit(0);
+     }
+
+     if (sockfd >= 0)
+	  closenet(sockfd);
+     if (f != NULL)
+	  fclose(f);
+     if (pid < 0) {
+	  if (tmpname != NULL)
+	       unlink(tmpname);
+	  if (sockfd >= 0)
+	       CursesErrorMsg("Fork Error!");
+     } else
+	  logrequest("ARRIVED AT", ZeGopher);
+     free(tmpname);
+}
+#endif
 
 
 /**
@@ -1055,13 +1213,10 @@ showfile(GopherObj *ZeGopher)
      char    *tmpfilename = NULL;
      FILE    *tmpfile;
      char    inputline[512];
-     char    *view = NULL;
-     char    mkstemp_template[] = "/tmp/gopher-XXXXXX";
-     int     mkstemp_fd = -1;
-     boolean WritePipe = FALSE,
-             ForkOff   = FALSE;
+     const char *view = NULL;
+     boolean WritePipe = FALSE;
      boolean GS2FileSucceeded = TRUE;
-     int     Child;
+     char    *localview;
 
      DebugGSplusPrint(ZeGopher, "showfile:start");
 
@@ -1072,18 +1227,27 @@ showfile(GopherObj *ZeGopher)
      if ((view == NULL) || (*view == '\0'))
 	  return;
 
-     if (!RCdisplayCommand(GlobalRC, view, "", inputline) ||
+     if (!RCdisplayCommand(GlobalRC, view, "", inputline,
+			   sizeof(inputline)) ||
          !strncasecmp(inputline, "- none -", 8) ||
-	 inputline == NULL || inputline[0] == '\0') {
+	 inputline[0] == '\0') {
           CursesErrorMsg(Gtxt("No display command is mapped to this view!",113));
 	  return;
      }
      Debug("showfile:inputline=%s\n",inputline);
 
-     if (GSgetLocalFile(ZeGopher) == NULL ||
-	 GSgetLocalView(ZeGopher) == NULL ||
-	 strcmp(GSgetLocalView(ZeGopher), view)!= 0) {
+     localview = GSgetLocalView(ZeGopher);
+     if (GSgetLocalFile(ZeGopher) == NULL || localview == NULL ||
+	 strcmp(localview, view) != 0) {
 	  /*** We need to retrieve the file ***/
+
+#ifndef VMS
+	  if (strncasecmp(inputline, "builtin", 7) != 0 &&
+	      CutAmpersand(inputline)) {
+	       showbackground(ZeGopher, view, inputline);
+	       return;
+	  }
+#endif
 
 	  if (*inputline == '|') {
 #ifdef VMS
@@ -1092,8 +1256,9 @@ showfile(GopherObj *ZeGopher)
 #endif
 	       if ((tmpfile = popen(inputline+1, "w")) == NULL) {
                    char buf[75];
-                   snprintf(buf, sizeof(buf) - 1,
-                            Gtxt("Coultn't execute %s", 81), inputline);
+                   (void) BUFprintf(buf, sizeof(buf),
+                                    Gtxt("Couldn't execute %s", 81),
+                                    inputline);
                    CursesErrorMsg(buf);
                    return;
                }
@@ -1104,14 +1269,7 @@ showfile(GopherObj *ZeGopher)
 #ifdef VMS
 	       tmpfilename = tempnam(NULL,NULL);
 #else /* !VMS */
-#ifdef HAVE_MKSTEMP
-               mkstemp_fd = mkstemp(mkstemp_template);
-               tmpfilename = strdup(mkstemp_template);
-               tmpfile = fdopen(mkstemp_fd, "w");
-#else  /* ! HAVE_MKSTEMP */
-	       tmpfilename = tempnam("/tmp","gopher");
-               tmpfile = fopen(tmpfilename, "w");
-#endif /* HAVE_MKSTEMP */
+	       tmpfile = FIOmktemp("/tmp", &tmpfilename);
 #endif /* VMS */
 
 #if defined(VMS)  && defined(VMSRecords)
@@ -1123,37 +1281,15 @@ showfile(GopherObj *ZeGopher)
 	            tmpfile = fopen_FIX(tmpfilename, "w");
 #endif      /* VMS */
 	       if (tmpfile == NULL) {
-		    CURexit(CursesScreen);
-		    fprintf(stderr, Gtxt("Couldn't make a tmp file!\n",83)), 
-		    CleanupandExit(-1);
-	       }
-	       if (GSgetLocalFile(ZeGopher) != NULL &&
-		   GSgetLocalView(ZeGopher) != NULL &&
-		   strcmp(GSgetLocalView(ZeGopher), view) != 0)
-		    unlink(GSgetLocalFile(ZeGopher));
-	       GSsetLocalFile(ZeGopher, tmpfilename);
-	  } /* | */
-	  
-	  if (inputline[strlen(inputline)-1] == '&') {
-	       inputline[strlen(inputline)-1] = '\0';
-	       ForkOff = TRUE;
-	  }
-
-#ifndef VMS
-	  /* This is the child process, so exit.. */
-	  if (ForkOff) {
-	       if ((Child = fork()) < 0) {
-		    ;/** Fork Error ***/
-		    CursesErrorMsg("Fork Error!");
-	       }
-	       else if (Child >0) {
-		    /*** Parent Process ***/
-		    ;
-		    CURenter(CursesScreen);
+		    CursesErrorMsg("Couldn't make a temporary file");
+		    free(tmpfilename);
 		    return;
 	       }
-	  }  /* Forkoff */
-#endif
+	       localview = GSgetLocalView(ZeGopher);
+	       if (localview != NULL && strcmp(localview, view) != 0)
+		    GSunlinkLocalFile(ZeGopher);
+	       GSsetLocalFile(ZeGopher, tmpfilename);
+	  } /* | */
 	  
  	  Debug("\n\rshowfile: view=%s ",view);
  	  Debug("\n\rcommand=%s ",inputline);
@@ -1162,6 +1298,14 @@ showfile(GopherObj *ZeGopher)
 	  
 	  GS2FileSucceeded = GStoFile(ZeGopher, tmpfile, view, twirl);
 
+	  if (WritePipe)
+	       pclose(tmpfile);  /* data went down pipe - displayed there */
+	  else if (fclose(tmpfile) != 0 && GS2FileSucceeded) {
+	       /* data is in tmpfile, will display below */
+	       CursesErrorMsg(Gtxt("Problems Writing",123));
+	       GS2FileSucceeded = FALSE;
+	  }
+
 	  if (!GS2FileSucceeded) {
 	       GSsetLocalFile(ZeGopher, NULL);
 	       GSsetLocalView(ZeGopher, NULL);
@@ -1169,34 +1313,17 @@ showfile(GopherObj *ZeGopher)
 	  else
 	       GSsetLocalView(ZeGopher, view);
 
-
-	  if (WritePipe)
-	       pclose(tmpfile);  /* data went down pipe - displayed there */
-	  else
-	       fclose(tmpfile);  /* data is in tmpfile, will display below */
-
      } /* GopehrPluss || LocalFile = NULL */
 
      logrequest("ARRIVED AT", ZeGopher);
 
      if (!WritePipe && GS2FileSucceeded)
 	  GSdisplay(ZeGopher);
-     if (!GS2FileSucceeded)
+     if (!GS2FileSucceeded && tmpfilename != NULL)
           unlink(tmpfilename);
-
-/*     if (!ForkOff) {
-	  printf("\nPress <RETURN> to continue: ");
-	  fflush(stdin);
-	  fflush(stdin);
-	  getchar();
-	  CURenter(CursesScreen);
-     }*/
 
 
      if (tmpfilename!=NULL) free(tmpfilename);
-
-     if (ForkOff)
-	  exit(-1);
 
      CURenter(CursesScreen);
      return;
@@ -1208,7 +1335,7 @@ showfile(GopherObj *ZeGopher)
  * forking off a movie process to siphon the data across the net.
  */
 
-void
+static void
 do_movie(GopherStruct *ZeGopher)
 {
      showfile(ZeGopher);
@@ -1216,14 +1343,21 @@ do_movie(GopherStruct *ZeGopher)
 
 
 /*
-** Pushgopher takes a GopherThing pointer and adds it to it's stack.
-**
-** Ick this must be fixed!
+** Pushgopher takes a GopherThing pointer and adds it to it's stack, which
+** grows as needed.
 */
 
-void
+static void
 pushgopher(GopherDirObj *ZeDir)
 {
+     static int size = 0;
+
+     if (iLevel >= size) {
+	  size    = iLevel + 30;
+	  OldDirs = (GopherDirObj **) STRalloc((char *) OldDirs,
+					       (size_t) size *
+					       sizeof(GopherDirObj *));
+     }
 
      OldDirs[iLevel]= ZeDir;
      iLevel ++;
@@ -1233,7 +1367,7 @@ pushgopher(GopherDirObj *ZeDir)
 ** If the stack is empty, popgopher returns a -1
 */
 
-int
+static int
 popgopher(GopherDirObj **ZeDir)
 {
 
@@ -1251,26 +1385,26 @@ popgopher(GopherDirObj **ZeDir)
 #ifdef VMS
 #include <perror.h>
 #else
-extern int h_errno;
+#include <errno.h>
+#include <netdb.h>
 #ifndef HAVE_STRERROR
 extern int sys_nerr;
 extern char *sys_errlist[];
 #endif
-extern int  errno;
 #endif
 
 void check_sock(int sockfd, char *host, int port)
 {
      char DispString[WHOLELINE];
      char DispString2[WHOLELINE];
-     char *DispStrings[4];
+     const char *DispStrings[4];
 
      /* NULL DispStrings entries here, so can override below */
      DispStrings[3] = NULL;
 
      if (sockfd <0) {
-	  sprintf(DispString, 
-		  Gtxt("Cannot connect to host %.40s, port %d.",72), 
+	  (void) BUFprintf(DispString, sizeof(DispString),
+		      Gtxt("Cannot connect to host %.40s, port %d.",72),
 		  host, port);
 
 	  switch (sockfd) {
@@ -1282,7 +1416,8 @@ void check_sock(int sockfd, char *host, int port)
 	       break;
 	  case -4:
 #if defined(VMS) && defined(MULTINET)
-	       sprintf(DispString2, "%.78s.", vms_errno_string());
+	       (void) BUFprintf(DispString2, sizeof(DispString2), "%.78s.",
+				vms_errno_string());
 	       DispStrings[2] = DispString2;
 #else
 #ifdef __DECC
@@ -1294,7 +1429,8 @@ void check_sock(int sockfd, char *host, int port)
 	       if (errno > 0 && errno <= sys_nerr) {
 #endif
 #endif
-		    sprintf(DispString2, Gtxt("Connection failed: %s.",78),
+		    (void) BUFprintf(DispString2, sizeof(DispString2),
+				Gtxt("Connection failed: %s.",78),
 #if defined(VMS) || defined(HAVE_STRERROR)
 			    strerror(errno));
 #else
@@ -1305,6 +1441,7 @@ void check_sock(int sockfd, char *host, int port)
 		    DispStrings[2] = 
 			 Gtxt("Connection to remote host failed.",79);
 #endif
+	       break;
 
 	  default:
 	       DispStrings[2] = Gtxt("Unknown error.",177);
@@ -1320,7 +1457,7 @@ void check_sock(int sockfd, char *host, int port)
 }
 
 
-BOOLEAN
+static BOOLEAN
 ReallyQuit(void)
 {
      char yesno[3];
@@ -1337,7 +1474,7 @@ ReallyQuit(void)
 }
      
 
-RETSIGTYPE
+void
 CleanupandExit(int exitval)
 {
      GopherDirObj *gd;
@@ -1381,96 +1518,16 @@ CleanupandExit(int exitval)
 
 
 
-/**************
-** This bit of code catches control-c's, it cleans up the curses stuff.
-*/
+/*
+ * Put the terminal back before we exit for lack of memory
+ */
 
-RETSIGTYPE
-controlc_old(int sig)
+static void
+NoMemory(void)
 {
-
-#ifdef VMS
-     if (!CursesScreen->inCurses) {
-          /** Reprime the signal and set flag **/
-          if (signal(SIGINT, controlc) == SIG_ERR)
-	       perror("signal died:\n"), CleanupandExit(-1);
- 	  HadVMSInt = TRUE;
-          return;
-     }
-#endif
-
-     if (CurrentDir == NULL || GDgetNumitems(CurrentDir) <= 0) {
-          CURexit(CursesScreen);
-	  fprintf(stderr,Gtxt("gopher: Nothing received for main menu, can't continue\n",60));
-	  CleanupandExit(1);
-     }
-
-     if (ReallyQuit())
-     {
-	  CleanupandExit(0);
-     }
-     else {
-	  CURresize(CursesScreen);
-	  /* scline(-1, 1, CurrentDir); */
-	  /** Interrupt search, go back a level?? **/
-     }
-
-     /*
-      * Reprime the signals...
-      */
-
-     if (signal(SIGINT, controlc) == SIG_ERR)
-	  perror("signal died:\n"), CleanupandExit(-1);
-
-
-     /** Really should be siglongjmp **/
-     longjmp(Jmpenv,1);
+     if (CursesScreen != NULL)
+	  CURexit(CursesScreen);
 }
-
-
-/**************
-** This bit of code catches window size change signals
-**/
-
-RETSIGTYPE
-sizechange(int sig)
-{
-     int lines, cols;
-     
-#ifdef  TIOCGWINSZ
-     static struct      winsize zewinsize;        /* 4.3 BSD window sizing */
-#endif
-
-     lines = LINES;
-     cols  = COLS;
-     
-#ifdef  TIOCGWINSZ
-     if (ioctl(0, TIOCGWINSZ, (char *) &zewinsize) == 0) {
-	  lines = zewinsize.ws_row;
-	  cols  = zewinsize.ws_col;
-     } else {
-#endif
-	  /* code here to use sizes from termcap/terminfo, not yet... */
-	  ;
-#ifdef  TIOCGWINSZ
-     }
-
-     if (lines != LINES || cols != COLS) {
-	  LINES = lines;
-	  COLS  = cols;
-	  CURresize(CursesScreen);
-     
-	  scline(-1, 1, CurrentDir);
-     }
-
-     if (signal(SIGWINCH, sizechange)==SIG_ERR)
-	  perror("signal died:\n"), CleanupandExit(-1);
-
-	    
-#endif
-
-}
-
 
 
 /**********
@@ -1479,11 +1536,12 @@ sizechange(int sig)
 **
 ***********/
 
-void
+static void
 Initialize(void)
 {
 
      Debugmsg("Initialize\n")
+     STRnomem        = NoMemory;
      GlobalRC        = RCnew();
 
      /** get defaults from the rc file **/
@@ -1495,19 +1553,25 @@ Initialize(void)
      
      CursesScreen = CURnew();
 
-     if (strcmp(CURgetTerm(CursesScreen), "unknown")==0)
-	  fprintf(stderr, Gtxt("I don't understand your terminal type\n",101)), 
+     {
+	  char *term = CURgetTerm(CursesScreen);
+
+	  if (term == NULL || strcmp(term, "unknown") == 0) {
+	       fputs(Gtxt("I don't understand your terminal type\n",101),
+		     stderr);
+	       CleanupandExit(-1);
+	  }
+     }
+
+
+#ifdef SIGCHLD
+     /*
+      * If our parent ignored SIGCHLD we would inherit that, and the system
+      * would throw away the exit status of external commands.
+      */
+     if (signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+	  perror("signal died:\n"),
 	  CleanupandExit(-1);
-
-
-     /*** Make a signal handler for window size changes ***/
-
-#ifdef SIGWINCH
-     CURsetSIGWINCH(CursesScreen, sizechange);
-     if (signal(SIGWINCH, sizechange)==SIG_ERR)
-	  perror("signal died:\n"), 
-	  CleanupandExit(-1);
-
 #endif
 
      if (signal(SIGINT, controlc) == SIG_ERR)
@@ -1539,7 +1603,7 @@ Initialize(void)
      /*** Check for new global configuration file ***/
      if (RCisGlobalNew()) {
 	  int result;
-	  char *mess[2];
+	  const char *mess[2];
 	  mess[0] =  Gtxt("A new configuration is available.  Load it?",218);
 	  mess[1] = NULL;
 
@@ -1558,21 +1622,34 @@ Initialize(void)
 
 
 /*
+ * Set the display and print commands for a view, with an error message if
+ * they don't fit in a line of gopherrc.
+ */
+
+static void
+SetApplication(const char *view, const char *display, const char *print)
+{
+     if (!RCMAsetCommands(GlobalRC->commands, view, display, print))
+	  CursesErrorMsg("The command is too long");
+}
+
+
+/*
  * This stuff will set the options in a nice way...
  */
 
-void
+static void
 SetOptions(void)
 {
      int choice, restricted = FALSE;
      char     *shell;
 
-     static char **OptionNewApp = NULL, **OptionsMenu = NULL;
-     static char **noyes = NULL;
-     static char **printchoice = NULL;
+     static const char **OptionNewApp = NULL, **OptionsMenu = NULL;
+     static const char **noyes = NULL;
+     static const char **printchoice = NULL;
 
      if (OptionNewApp == NULL) {
-	  OptionNewApp = (char**) malloc(sizeof(char*) * 4);
+	  OptionNewApp = (const char **) STRalloc(NULL, sizeof(char *) * 4);
 	  OptionNewApp[0] = Gtxt("Content-Type Name",27);
 	  OptionNewApp[1] = Gtxt("Display Application",28);
 	  OptionNewApp[2] = Gtxt("Printing Application",29),
@@ -1580,7 +1657,7 @@ SetOptions(void)
      }
 
      if (OptionsMenu == NULL) {
-	  OptionsMenu = (char **) malloc(sizeof(char*) * 5);
+	  OptionsMenu = (const char **) STRalloc(NULL, sizeof(char *) * 5);
 	  OptionsMenu[0] = Gtxt("General Options",30);
 	  OptionsMenu[1] = Gtxt("Configure Display Applications",31);
 	  OptionsMenu[2] = Gtxt("Configure Printing Applications",32);
@@ -1588,13 +1665,13 @@ SetOptions(void)
 	  OptionsMenu[4] = NULL;
      }
      if (noyes == NULL) {
-	  noyes = (char**) malloc(sizeof(char*) * 3);
+	  noyes = (const char **) STRalloc(NULL, sizeof(char *) * 3);
 	  noyes[0] = Gtxt("No",111);
 	  noyes[1] = Gtxt("Yes",180);
 	  noyes[2] = NULL;
      }
      if (printchoice == NULL) {
-	  printchoice = (char**) malloc(sizeof(char*) * 3);
+	  printchoice = (const char **) STRalloc(NULL, sizeof(char *) * 3);
 	  printchoice[0] = Gtxt("Default System Printer", 219);
 	  printchoice[1] = Gtxt("ANSI attached Printer", 220);
 	  printchoice[2] = NULL;
@@ -1662,25 +1739,27 @@ SetOptions(void)
      {
 	  /** Display/Print Applications **/
 
-	  char     **gplusviews;
+	  const char **gplusviews;
 	  int      i;
 	  int      numoptions;
 	  RCMapObj *rcm;
 	  char     **Responses;
-	  char     *zetitle;
+	  const char *zetitle;
 
 	  numoptions = RCMAgetNumEntries(GlobalRC->commands);
-	  gplusviews = (char **) malloc(sizeof(char *) * (numoptions + 1));
-	  Responses = (char **) malloc(sizeof(char *) * (numoptions + 1));
+	  gplusviews = (const char **) STRalloc(NULL, sizeof(char *) *
+						((size_t) numoptions + 1));
+	  Responses = (char **) STRalloc(NULL, sizeof(char *) *
+					 ((size_t) numoptions + 1));
 
 	  for (i = 0 ; i < numoptions; i++) {
 	       rcm = RCMAgetEntry(GlobalRC->commands, i);
 	       gplusviews[i] = RCMgetView(rcm);
-	       Responses[i] = (char *) malloc(sizeof(char) * MAXSTR);
-	       if (choice == 1)
-		    strcpy(Responses[i], RCMgetDisplaycmd(rcm));
-	       else
-		    strcpy(Responses[i], RCMgetPrintcmd(rcm));
+	       Responses[i] = CURinputline((choice == 1) ?
+					   RCMgetDisplaycmd(rcm) :
+					   RCMgetPrintcmd(rcm));
+	       if (Responses[i] == NULL)
+		    perror("Out of memory"), CleanupandExit(-1);
 	  }
 	  gplusviews[i] = NULL;
 	  Responses[i] = NULL;
@@ -1692,20 +1771,16 @@ SetOptions(void)
 
 	  if (CURRequest(CursesScreen, zetitle, gplusviews, 
 			 Responses) == 0) {
-	       char tmpstr[512];
-	       
 	       while (i-- > 0) {
 		    rcm = RCMAgetEntry(GlobalRC->commands, i);
 		    if (choice == 1)
 			 /** Display Applications **/
-			 sprintf(tmpstr, "%s,%s,%s", gplusviews[i], 
-				 Responses[i], RCMgetPrintcmd(rcm));
+			 SetApplication(gplusviews[i], Responses[i],
+					RCMgetPrintcmd(rcm));
 		    else
 			 /** Print Applications **/
-			 sprintf(tmpstr, "%s,%s,%s", gplusviews[i], 
-				 RCMgetDisplaycmd(rcm), Responses[i]);
-			 
-		    RCMAfromLine(GlobalRC->commands, tmpstr);
+			 SetApplication(gplusviews[i],
+					RCMgetDisplaycmd(rcm), Responses[i]);
 	       }
 	       ChangedDefs = TRUE;
 	  }
@@ -1714,7 +1789,7 @@ SetOptions(void)
 	       if (Responses[i])
 		    free(Responses[i]);
 	  free(Responses);
-	  free(gplusviews);
+	  free((void *) gplusviews);
 
 	  break;
      }
@@ -1728,18 +1803,15 @@ SetOptions(void)
 	  char *Responses[4];
 
 	  for (i = 0; i < 3; i++) {
-	       Responses[i] = (char *) malloc(sizeof(char) * MAXSTR);
-	       Responses[i][0] = '\0';
+	       Responses[i] = CURinputline("");
+	       if (Responses[i] == NULL)
+		    perror("Out of memory"), CleanupandExit(-1);
 	  }
 	  Responses[3] = NULL;
 	  
 	  if ((CURRequest(CursesScreen, Gtxt("Define New Content-Type",33), 
 	       OptionNewApp, Responses) == 0) && (*Responses[0] != '\0')) {
-	       char tmpstr[512];
-	       
-	       sprintf(tmpstr, "%s,%s,%s", Responses[0], Responses[1],
-		       Responses[2]);
-	       RCMAfromLine(GlobalRC->commands, tmpstr);
+	       SetApplication(Responses[0], Responses[1], Responses[2]);
 	       ChangedDefs = TRUE;
 	  }
 
@@ -1753,6 +1825,43 @@ SetOptions(void)
 
 
 
+/*
+ * Ask for the name of a bookmark, offering the start of title, and set the
+ * title of gs to the answer.
+ *
+ * Returns FALSE if the user cancels or enters an empty name.
+ */
+
+static boolean
+NameBookmark(GopherObj *gs, char *title)
+{
+     char    Title[256];
+     char    *name;
+     size_t  size;
+     boolean result = FALSE;
+
+     snprintf(Title, sizeof(Title), "%s", (title == NULL) ? "" : title);
+
+     /*** CURGetOneOption() takes up to a screen line of text ***/
+     size = max((size_t) COLS, sizeof(Title)) + 1;
+     if ((name = (char *) malloc(size)) == NULL) {
+	  CursesErrorMsg("Out of memory");
+	  return(FALSE);
+     }
+     snprintf(name, size, "%s", Title);
+
+     if (CURGetOneOption(CursesScreen, Title,
+			 Gtxt("Name for this bookmark:",109), name) == 0
+	 && *name != '\0') {
+	  GSsetTitle(gs, name);
+	  result = TRUE;
+     }
+
+     free(name);
+     return(result);
+}
+
+
 static char *search_string = NULL;
 
 int
@@ -1760,13 +1869,12 @@ main(int argc, char **argv)
 {
      BOOLEAN bDone = FALSE;
      char sTmp[80];
-     GopherStruct *RootGophers[2];
-     int numhosts = 2;
+     GopherStruct *RootGopher;
+     char *firstsearch;
+     boolean defaulttitle;
      int TypedChar;
      /*** for getopt processing ***/
      int c;
-     extern char *optarg;
-     extern int optind;
      int errflag =0, i;
      int curitem;
      int Garbled = TRUE;
@@ -1795,11 +1903,11 @@ main(int argc, char **argv)
 
      if (Gcatd == (nl_catd) -1) {
 	  /** Try finding it elsewhere.. **/
-	  char fname[256];
-	  if (getenv("LC_MESSAGES") != NULL) {
-	       sprintf(fname, "%s/gophernls/%s.cat", GOPHERLIB, getenv("LC_MESSAGES"));
+	  char fname[1024];
+	  if (getenv("LC_MESSAGES") != NULL &&
+	      BUFprintf(fname, sizeof(fname), "%s/gophernls/%s.cat",
+			GOPHERLIB, getenv("LC_MESSAGES")))
 	       Gtxtopen(fname, 0);
-	  }
      }
 #endif	  /* GINTERNATIONAL & !VMS */
 
@@ -1807,24 +1915,12 @@ main(int argc, char **argv)
      argv[0] = "gopher";
 #endif
 
-     for (i=0; i<2; i++) {
-	  RootGophers[i] = GSnew();
-	  GSsetType (RootGophers[i], A_DIRECTORY);   
-	  GSsetPath (RootGophers[i],"");
-	  GSsetGplus(RootGophers[i], TRUE);
-     }
-     
-     /** Should generalize this to >2 hosts .... Sigh... ***/
-     GSsetHost (RootGophers[0], CLIENT1_HOST);
-     GSsetPath (RootGophers[0], CLIENT1_PATH);
-     GSsetPort (RootGophers[0], CLIENT1_PORT);
-
-     GSsetHost (RootGophers[1], CLIENT2_HOST);
-     GSsetHost (RootGophers[1], CLIENT2_PATH);
-     GSsetPort (RootGophers[1], CLIENT2_PORT);
-
-     if (CLIENT2_PORT == 0)
-	  numhosts = 1;
+     RootGopher = GSnew();
+     GSsetType (RootGopher, A_DIRECTORY);
+     GSsetGplus(RootGopher, TRUE);
+     GSsetHost (RootGopher, CLIENT1_HOST);
+     GSsetPath (RootGopher, CLIENT1_PATH);
+     GSsetPort (RootGopher, CLIENT1_PORT);
 
      sTmp[0] = '\0';
 
@@ -1843,28 +1939,22 @@ main(int argc, char **argv)
 	       break;
 
 	  case 'p':
-	       GSsetPath(RootGophers[0], optarg);
-	       GSsetPath(RootGophers[1], optarg);
-	       GSsetGplus(RootGophers[0], FALSE);
-	       GSsetGplus(RootGophers[1], FALSE);
+	       GSsetPath(RootGopher, optarg);
+	       GSsetGplus(RootGopher, FALSE);
 
 	       startAtHome = FALSE;
 	       break;
 	  case 'T':
-	       GSsetType(RootGophers[0], *optarg);
-	       GSsetType(RootGophers[1], *optarg);
+	       GSsetType(RootGopher, *optarg);
 	       if (optarg[1] == '+') {
-		    GSsetGplus(RootGophers[0], TRUE);
-		    GSsetGplus(RootGophers[1], TRUE);
+		    GSsetGplus(RootGopher, TRUE);
 	       } else if (optarg[1] == '?') {
-		    GSsetAsk(RootGophers[0], TRUE);
-		    GSsetAsk(RootGophers[1], TRUE);
+		    GSsetAsk(RootGopher, TRUE);
 	       }
 	       startAtHome = FALSE;
 	       break;
 	  case 't':
-	       GSsetTitle(RootGophers[0], optarg);
-	       GSsetTitle(RootGophers[1], optarg);
+	       GSsetTitle(RootGopher, optarg);
 	       break;
 	  case 'D':
 	       DEBUG = TRUE;
@@ -1884,22 +1974,17 @@ main(int argc, char **argv)
      if (errflag) {
 	  
 	  fprintf(stderr, Gtxt("Usage: %s [-sSbDr] [-T type] [-p path] [-t title] [hostname port]+\n",9), argv[0]);
-	  fprintf(stderr, 
-	    Gtxt("     -s      secure mode, users without own account\n",10));
-	  fprintf(stderr,
-	    Gtxt("     -S      secure mode, users with own account\n",11));
-	  fprintf(stderr,
-	    Gtxt("     -p path specify path to initial item\n",12));
-	  fprintf(stderr,
-            Gtxt("     -T type Type of initial item\n",13));
-	  fprintf(stderr,
-            Gtxt("     -i      Search argument (for -T 7)\n",14));
-	  fprintf(stderr, 
-	    Gtxt("     -b      Bookmarks first\n",15));
-	  fprintf(stderr,
-            Gtxt("     -r      Remote user\n",16));
-	  fprintf(stderr, 
-	    Gtxt("     -D      Debug mode\n",17));
+	  fputs(Gtxt("     -s      secure mode, users without own "
+		     "account\n",10), stderr);
+	  fputs(Gtxt("     -S      secure mode, users with own account\n",11),
+		stderr);
+	  fputs(
+	    Gtxt("     -p path specify path to initial item\n",12), stderr);
+	  fputs(Gtxt("     -T type Type of initial item\n",13), stderr);
+	  fputs(Gtxt("     -i      Search argument (for -T 7)\n",14), stderr);
+	  fputs(Gtxt("     -b      Bookmarks first\n",15), stderr);
+	  fputs(Gtxt("     -r      Remote user\n",16), stderr);
+	  fputs(Gtxt("     -D      Debug mode\n",17), stderr);
 	  CleanupandExit(-1);
      }
 
@@ -1913,52 +1998,36 @@ main(int argc, char **argv)
 
 	       doneflags = GSfromURL(tempGopher, argv[optind],
 	       			     AFTP_HOST, AFTP_PORT, doneflags);
-	       GScpy(RootGophers[0], tempGopher);
-	       GScpy(RootGophers[1], tempGopher);
+	       GScpy(RootGopher, tempGopher);
 	       GSdestroy(tempGopher);
 	       startAtHome = FALSE;
 	       optind++;
 	  } else {
-	       GSsetPort(RootGophers[0], 70);  /* Just in case the default */
-	       GSsetPort(RootGophers[1], 70);  /* isn't 70 */
+	       GSsetPort(RootGopher, 70);  /* Just in case the default */
+					   /* isn't 70 */
 	       
                /* Restore blank path if a host was specified but -p was not */
 
 	       if (startAtHome)
-	           GSsetPath(RootGophers[0], "");
+	           GSsetPath(RootGopher, "");
 
-	       GSsetHost(RootGophers[0], argv[optind]);
-	       GSsetHost(RootGophers[1], "");  /** Nuke the 2nd alternative host **/
-	       GSsetPort(RootGophers[1], 0);
-	       numhosts = 1;
+	       GSsetHost(RootGopher, argv[optind]);
 	       startAtHome = FALSE;
 	       optind++;
 	  }
      }
      if (optind < argc) {
-	  GSsetPort(RootGophers[0], atoi(argv[optind]));
-	  optind++;
-     }
-
-     /*** Get host #2 from the command line... ***/
-     if (optind < argc) {
-	  GSsetHost(RootGophers[1], argv[optind]);
-	  numhosts = 2;
-	  optind++;
-     }
-     if (optind < argc) {
-	  GSsetPort(RootGophers[1], atoi(argv[optind]));
+	  GSsetPort(RootGopher, atoi(argv[optind]));
 	  optind++;
      }
 
      /*** If the title hasn't been set, then add a default title **/
-     if (GSgetTitle(RootGophers[0]) == NULL) {
-	  sprintf(sTmp, Gtxt("Home Gopher server: %.59s",97),
-		  GSgetHost(RootGophers[0]));
-	  GSsetTitle(RootGophers[0], sTmp);
-	  sprintf(sTmp, Gtxt("Home Gopher server: %.59s",97),
-		  GSgetHost(RootGophers[1]));
-	  GSsetTitle(RootGophers[1], sTmp);
+     defaulttitle = (GSgetTitle(RootGopher) == NULL);
+     if (defaulttitle) {
+	  (void) BUFprintf(sTmp, sizeof(sTmp),
+		      Gtxt("Home Gopher server: %.59s",97),
+		  GSgetHost(RootGopher));
+	  GSsetTitle(RootGopher, sTmp);
      }
 
      /*** Set up global variables, etc. ***/
@@ -1969,27 +2038,22 @@ main(int argc, char **argv)
 
      Initialize();
 
-     if (startAtHome && (RCgetHome(GlobalRC) != NULL)) {
-	  GScpy(RootGophers[0], RCgetHome(GlobalRC));
-	  GScpy(RootGophers[1], RCgetHome(GlobalRC));
-     }
+     if (startAtHome && (RCgetHome(GlobalRC) != NULL))
+	  GScpy(RootGopher, RCgetHome(GlobalRC));
+
+     firstsearch = search_string;
 
      if (Bkmarksfirst) {
 	  CurrentDir = RCgetBookmarkDir(GlobalRC);
 	  
      } else {
-	  int rnum;
-
-	  srand(time(NULL));
-	  rnum = rand() % numhosts;
-	  process_request(RootGophers[rnum]);
+	  process_request(RootGopher);
 
           /* just process the command line entry */
-          if( GSgetType(RootGophers[0]) != A_DIRECTORY &&
-	      GSgetType(RootGophers[0]) != A_INDEX) {
+          if( GSgetType(RootGopher) != A_DIRECTORY &&
+	      GSgetType(RootGopher) != A_INDEX) {
 	       refresh();
-	       if( GSgetLocalFile(RootGophers[0]) != NULL)
-	           unlink(GSgetLocalFile(RootGophers[0]));
+	       GSunlinkLocalFile(RootGopher);
 	       CleanupandExit(0);
           }
      }
@@ -2015,13 +2079,22 @@ main(int argc, char **argv)
 
 	  while (optind < argc && CurrentDir == NULL) {
 	       Debugmsg("Trying alternate site\n");
-	       GSsetHost(RootGophers[0], argv[optind]);
+	       GSsetHost(RootGopher, argv[optind]);
 	       optind++;
+	       GSsetPort(RootGopher, 70);
 		   if (optind < argc) {
-			   GSsetPort(RootGophers[0], atoi(argv[optind]));
+			   GSsetPort(RootGopher, atoi(argv[optind]));
 			   optind++;
 		   }
-	       process_request(RootGophers[0]);
+	       if (defaulttitle) {
+		    (void) BUFprintf(sTmp, sizeof(sTmp),
+				Gtxt("Home Gopher server: %.59s",97),
+				GSgetHost(RootGopher));
+		    GSsetTitle(RootGopher, sTmp);
+	       }
+	       /* process_request() clears this when it uses it */
+	       search_string = firstsearch;
+	       process_request(RootGopher);
 	  }
      }	  
 
@@ -2037,7 +2110,7 @@ main(int argc, char **argv)
 
 	CURexit(CursesScreen);
 	fprintf(stderr,
-		Gtxt("%s: Nothing received for main menu, can't continue\n",188)
+		Gtxt("%s: Nothing received for main menu, can't continue\n",60)
 		, argv[0]);
 	CleanupandExit(1);
    }
@@ -2049,11 +2122,7 @@ main(int argc, char **argv)
 #ifdef DESCRIBE_GOPHER
 #undef DESCRIBE_GOPHER
 #endif
-#ifdef DESCRIBE_GOPHER_GRIPE
 #define	DESCRIBE_GOPHER(a,b)	describe_gopher((a),(b), NULL)
-#else
-#define	DESCRIBE_GOPHER(a,b)	describe_gopher((a),(b))
-#endif
 
 	  switch(TypedChar)
 	  {
@@ -2062,14 +2131,14 @@ main(int argc, char **argv)
 	       /*** Select the designated item ***/
 		   if ((curitem = GDgetCurrentItem(CurrentDir)) <= 0)
 			   curitem = 1;
-	       if (process_request(GDgetEntry(CurrentDir, curitem-1))==1)
-		    ;  /** Don't do anything if we failed, I guess **/
+	       (void) process_request(GDgetEntry(CurrentDir, curitem-1));
 #if defined(VMS) && defined(A_LANGUAGE)
 	       if (CurrentDir == setlocale_LangDir) {
-		    sprintf(sTmp, Gtxt("Home Gopher server: %.59s",97),
-						    GSgetHost(RootGophers[0]));
+		    (void) BUFprintf(sTmp, sizeof(sTmp),
+				Gtxt("Home Gopher server: %.59s",97),
+						    GSgetHost(RootGopher));
 		    GDsetTitle(OldDirs[0], sTmp);
-		    GSsetTitle(RootGophers[0], sTmp);
+		    GSsetTitle(RootGopher, sTmp);
 		    Garbled = TRUE;
 		    goto Backup_Resetlocale;
 	       }		    
@@ -2153,26 +2222,26 @@ main(int argc, char **argv)
 
 	  case 'o': /** Open a new session **/
 	  {
-	       GopherObj *tempgs = GSnew();
-	       char *prompts[4];
+	       GopherObj *tempgs;
+	       const char *prompts[4];
 	       char *responses[4];
-	       int i;
+	       int field;
 
 	       if (SecureMode) {
 		    CursesErrorMsg(Gtxt("Sorry, you're not allowed to do this",164));
 		    break;
 	       }
+	       tempgs = GSnew();
 
 	       prompts[0]=Gtxt("Hostname",99);
 	       prompts[1]=Gtxt("Port",118);
 	       prompts[2]=Gtxt("Selector (Optional)",144);
 	       prompts[3]=NULL;
 	       
-	       for (i=0; i<3; i++) {
-		    responses[i] = (char*)malloc(COLS*sizeof(char));
-		    *responses[i] = '\0';
-	       }
-	       strcpy(responses[1], "70");
+	       for (field=0; field<3; field++)
+		    if ((responses[field] =
+			 CURinputline(field == 1 ? "70" : "")) == NULL)
+			 perror("Out of memory"), CleanupandExit(-1);
 		    
 	       responses[3] = NULL;
 	       
@@ -2191,16 +2260,16 @@ main(int argc, char **argv)
 	       }
 
 	       GSdestroy(tempgs);
-	       for (i=0; i<3; i++)
-		    free(responses[i]);
+	       for (field=0; field<3; field++)
+		    free(responses[field]);
 	       break;
 	  }
 
 
 	  case 'w': /** Open a new session from a URL **/
 	  {
-	       GopherObj *tempgs = GSnew();
-	       char *prompt[2];
+	       GopherObj *tempgs;
+	       const char *prompt[2];
 	       char *response[2];
 	       int doneflags = 0;
 
@@ -2208,13 +2277,14 @@ main(int argc, char **argv)
 		    CursesErrorMsg("Sorry, you're not allowed to do this");
 		    break;
 	       }
+	       tempgs = GSnew();
 
 	       prompt[0]=
 	           "http, gopher, ftp, telnet or tn3270 URL to connect to:";
 	       prompt[1]=NULL;
 	       
-	        response[0] = (char*)malloc(COLS*sizeof(char));
-	       *response[0] = '\0';
+	       if ((response[0] = CURinputline("")) == NULL)
+		    perror("Out of memory"), CleanupandExit(-1);
 		response[1] = NULL;
 	       
 	       if ((CURRequest(CursesScreen, "Connect to a new server",
@@ -2241,11 +2311,12 @@ main(int argc, char **argv)
 
 	  case 'f': /** Open an aFTP session **/
 	  {
-	       GopherObj *tempgs = GSnew();
-	       char *prompts[3];
+	       GopherObj *tempgs;
+	       const char *prompts[3];
 	       char *responses[3];
-	       char FTPpath[256];
-	       int i;
+	       char *FTPpath, *dir;
+	       size_t size;
+	       int field;
 
 	       if (SecureMode) {
 		    CursesErrorMsg(Gtxt("Sorry, you're not allowed to do this",164));
@@ -2256,33 +2327,42 @@ main(int argc, char **argv)
 	       prompts[1]=Gtxt("Selector (Optional)",144);
 	       prompts[2]=NULL;
 	       
-	       for (i=0; i<2; i++) {
-		    responses[i] = (char *) malloc(sizeof(char)*COLS);
-		    *responses[i] = '\0';
-	       }
+	       for (field=0; field<2; field++)
+		    if ((responses[field] = CURinputline("")) == NULL)
+			 perror("Out of memory"), CleanupandExit(-1);
 		    
 	       responses[2] = NULL;
 	       
 	       if ((CURRequest(CursesScreen,
 		   Gtxt("Connect to an anonymous FTP Server via the Gopher gateway",76),
-			   prompts, responses) == -1) || *responses[0] == '\0')
+			   prompts, responses) == -1) || *responses[0] == '\0') {
+		    for (field=0; field<2; field++)
+			 free(responses[field]);
 		    break;
+	       }
 
+	       tempgs = GSnew();
 	       GSsetType(tempgs, A_DIRECTORY);
 	       GSsetTitle(tempgs, responses[0]);
 	       GSsetHost(tempgs, AFTP_HOST);
 	       GSsetPort(tempgs, AFTP_PORT);
-	       if (responses[1][strlen(responses[1])-1] != '/')
-	            strcat(responses[1], "/");
-	       sprintf(FTPpath, "ftp:%s@%s%s", responses[0],
-		              (*responses[1] == '/') ? "" : "/", responses[1]);
+
+	       /** The path starts and ends with a slash **/
+	       dir = responses[1];
+	       size = strlen(responses[0]) + strlen(dir) + sizeof("ftp:@//");
+	       if ((FTPpath = (char *) malloc(size)) == NULL)
+		    perror("Out of memory"), CleanupandExit(-1);
+	       snprintf(FTPpath, size, "ftp:%s@%s%s%s", responses[0],
+			(*dir == '/') ? "" : "/", dir,
+			(*dir == '\0' || dir[strlen(dir)-1] == '/') ? "" : "/");
 	       GSsetPath(tempgs, FTPpath);
+	       free(FTPpath);
 	       
 	       Load_Dir(tempgs);
 
 	       GSdestroy(tempgs);
-	       for (i=0; i<2; i++)
-		    free(responses[i]);
+	       for (field=0; field<2; field++)
+		    free(responses[field]);
 	       break;
 	  }
 
@@ -2311,15 +2391,14 @@ main(int argc, char **argv)
 		    /** Try the parent instead **/
 		    if(GDgetLocation(CurrentDir) != NULL)
 			 GScpy(tempgs, GDgetLocation(CurrentDir));
-		    else
+		    else if (iLevel > 0)
 			 GScpy(tempgs, GDgetEntry(OldDirs[iLevel-1], 
 				     GDgetCurrentItem(OldDirs[iLevel-1])-1));
+		    else
+			 GScpy(tempgs, GDgetEntry(CurrentDir, curitem-1));
 	       }
 	       else
-		    if ((curitem = GDgetCurrentItem(OldDirs[iLevel-1])) <= 0)
-			 curitem = 1;
-		    GScpy(tempgs, GDgetEntry(CurrentDir, 
-			  GDgetCurrentItem(CurrentDir)-1));
+		    GScpy(tempgs, GDgetEntry(CurrentDir, curitem-1));
 
 	       GSsetType(tempgs, A_DIRECTORY);
 	       GSsetTitle(tempgs, Gtxt("Root menu: ",135));
@@ -2390,8 +2469,7 @@ main(int argc, char **argv)
 	  case 'a': /** add current item as a bookmark **/
 	  {
 	       GopherObj *tmpgs;
-	       char newtitle[256];
-	       
+
 	       if (RCgetBookmarkDir(GlobalRC) == NULL) {
  		    RCsetBookmarkDir(GlobalRC,GDnew(32));
 		    GDsetTitle(RCgetBookmarkDir(GlobalRC), Gtxt("Bookmarks",67));
@@ -2400,14 +2478,9 @@ main(int argc, char **argv)
 	       tmpgs = GSnew();
 	       GScpy(tmpgs, GDgetEntry(CurrentDir, GDgetCurrentItem(CurrentDir)-1));
 	       
-	       strcpy(newtitle, GSgetTitle(tmpgs));
-	       if (CURGetOneOption(CursesScreen, newtitle,
-	       		   Gtxt("Name for this bookmark:",109), newtitle)==0) {
-		    if (*newtitle != '\0') {
-			 GSsetTitle(tmpgs, newtitle);
-			 GDaddGS(RCgetBookmarkDir(GlobalRC), tmpgs);
-			 ChangedDefs = TRUE;
-		    }
+	       if (NameBookmark(tmpgs, GSgetTitle(tmpgs))) {
+		    GDaddGS(RCgetBookmarkDir(GlobalRC), tmpgs);
+		    ChangedDefs = TRUE;
 	       }
 
 	       logrequest("ADD BOOKMARK", tmpgs);
@@ -2423,7 +2496,6 @@ main(int argc, char **argv)
 	  case 'A': /*** Add current directory/search as a bookmark **/
 	  {
 	       GopherObj *tmpgs;
-	       char newtitle[256];
 		   char *tmps;
 
 	       if (RCgetBookmarkDir(GlobalRC) == NULL) {
@@ -2440,7 +2512,7 @@ main(int argc, char **argv)
 	       if (GDgetLocation(CurrentDir) != NULL)
 		    GScpy(tmpgs, GDgetLocation(CurrentDir));
 	       else if (iLevel == 0)
-		    GScpy(tmpgs, RootGophers[0]);
+		    GScpy(tmpgs, RootGopher);
 	       else
 		    GScpy(tmpgs, GDgetEntry(OldDirs[iLevel-1], 
 					    GDgetCurrentItem(OldDirs[iLevel-1])-1));
@@ -2454,26 +2526,16 @@ main(int argc, char **argv)
 			   GSdestroy(tmpgs);
 			   break;
            }
-	       strcpy(newtitle, GDgetTitle(CurrentDir));
-	       if (CURGetOneOption(CursesScreen, newtitle,
-	       		Gtxt("Name for this bookmark:",109), newtitle)==0) {
-
-		    if (*newtitle != '\0') {
-			 GSsetTitle(tmpgs, newtitle);
-
-			 /*** Freeze the search, if there was one. ***/
-			 if (GSgetType(tmpgs) == '7') {
-			      char ickypath[512];
-			      strcpy(ickypath, GSgetPath(tmpgs));
-			      strcat(ickypath, "\t");
-			      strcat(ickypath, Searchstring);
-			      GSsetPath(tmpgs, ickypath);
-			      GSsetType(tmpgs, '1');
-			 }
-			 
-			 GDaddGS(RCgetBookmarkDir(GlobalRC), tmpgs);
-			 ChangedDefs = TRUE;
+	       if (NameBookmark(tmpgs, GDgetTitle(CurrentDir))) {
+		    /*** Freeze the search, if there was one. ***/
+		    if (GSgetType(tmpgs) == '7') {
+			 STRcat(tmpgs->Selstr, "\t");
+			 STRcat(tmpgs->Selstr, Searchstring);
+			 GSsetType(tmpgs, '1');
 		    }
+
+		    GDaddGS(RCgetBookmarkDir(GlobalRC), tmpgs);
+		    ChangedDefs = TRUE;
 	       }
 	       logrequest("ADD BOOKMARK", tmpgs);
 
@@ -2558,11 +2620,13 @@ main(int argc, char **argv)
 	       /*** Spawn to shell or DCL ***/
 	       CURexit(CursesScreen);
 #ifdef VMS
-	       printf(Gtxt("Spawning DCL subprocess.  Logout to return to Gopher.\n",169));
+	       fputs(Gtxt("Spawning DCL subprocess.  "
+			  "Logout to return to Gopher.\n",169), stdout);
 	       fflush(stdout);
 	       i = FIOsystem("");
 #else
-	       printf(Gtxt("Spawning your default shell.  Type 'exit' to return to Gopher.\n\n",170));
+	       fputs(Gtxt("Spawning your default shell.  "
+			  "Type 'exit' to return to Gopher.\n\n",170), stdout);
 	       fflush(stdout);
 	       i = FIOsystem(getenv("SHELL"));
 #endif
@@ -2635,7 +2699,7 @@ main(int argc, char **argv)
 				    GDgetLocation(CurrentDir));
 	       else if (iLevel == 0)
 		    DESCRIBE_GOPHER(Gtxt("Gopher Directory Information",89),
-				    RootGophers[0]);
+				    RootGopher);
 	       else
 		    DESCRIBE_GOPHER(Gtxt("Gopher Directory Information",89),
 				    GDgetEntry(OldDirs[iLevel-1],
@@ -2649,12 +2713,13 @@ main(int argc, char **argv)
 	  {
 	       /*** Display help file ***/
 	       GopherObj *tmpgs;
-	       char *tmpurl = (char *)malloc(17+255);
-	       char line[80];
+	       String *tmpurl = STRnew();
+	       char line[256];
 	       
 	       tmpgs = GSnew();
 	       GSsetType(tmpgs, A_FILE);
-	       sprintf(line, Gtxt("Internet Gopher Information Client v%s.%s.%d",102),
+	       (void) BUFprintf(line, sizeof(line),
+		      Gtxt("Internet Gopher Information Client v%s.%s.%d",102),
 		       GOPHER_MAJOR_VERSION, GOPHER_MINOR_VERSION, PATCHLEVEL);
 
 /*	       GSsetTitle(tmpgs, Gtxt("Gopher Help File",92));*/
@@ -2675,25 +2740,11 @@ main(int argc, char **argv)
 #endif
 	       GSsetLocalView(tmpgs, "text/plain");
 
-	       if (tmpurl != NULL) {
-		    /* set a URL for logrequest() in showfile() */
-		    strcpy(tmpurl, "file://localhost");
-#ifdef VMS
-		    strcat(tmpurl, Gtxt(GOPHERHELP,223));
-#else
-		    strcat(tmpurl, Gtxt(GOPHERHELP,225));
-#endif
-#ifdef GOPHERHELP_SECURE
-		    if (SecureMode)
-#ifdef VMS
-			strcat(tmpurl, Gtxt(GOPHERHELP_SECURE,224));
-#else
-			strcat(tmpurl, Gtxt(GOPHERHELP_SECURE,226));
-#endif
-#endif
-		    GSsetURL(tmpgs, tmpurl);
-		    free(tmpurl);
-	       }
+	       /* set a URL for logrequest() in showfile() */
+	       STRset(tmpurl, "file://localhost");
+	       STRcat(tmpurl, GSgetLocalFile(tmpgs));
+	       GSsetURL(tmpgs, STRget(tmpurl));
+	       STRdestroy(tmpurl);
 	       
 	       showfile(tmpgs);
 
@@ -2706,22 +2757,23 @@ main(int argc, char **argv)
 	  {
 	       /*** Show host's local date and time ***/	
 	       GopherObj *tempgs = GSnew();
-	       char *prompts[2];
+	       const char *prompts[2];
 	       char *responses[2];
+	       char *host;
 
 	       prompts[0]=Gtxt("Host to query:",98);
 	       prompts[1]=NULL;
 	       
 	       /*** Offer current gopher host as default ***/
-	       responses[0] = (char *) malloc(sizeof(char)*COLS);
 	       if (GDgetLocation(CurrentDir) != NULL)
-		    strcpy(responses[0], GSgetHost(GDgetLocation(CurrentDir)));
+		    host = GSgetHost(GDgetLocation(CurrentDir));
 	       else if (iLevel == 0)
-		    strcpy(responses[0], GSgetHost(RootGophers[0]));
+		    host = GSgetHost(RootGopher);
 	       else
-		    strcpy(responses[0],
-		           GSgetHost(GDgetEntry(OldDirs[iLevel-1], 
-			             GDgetCurrentItem(OldDirs[iLevel-1])-1)));
+		    host = GSgetHost(GDgetEntry(OldDirs[iLevel-1],
+			       GDgetCurrentItem(OldDirs[iLevel-1])-1));
+	       if ((responses[0] = CURinputline(host)) == NULL)
+		    perror("Out of memory"), CleanupandExit(-1);
 	       responses[1] = NULL;
 	       
 	       if ((CURRequest(CursesScreen,
@@ -2757,8 +2809,6 @@ main(int argc, char **argv)
      }      /* while */
 
      CleanupandExit(0);
-
-     exit(0); /* Never get here... */
 }
 
 
@@ -2769,7 +2819,7 @@ main(int argc, char **argv)
  */
 
 int
-setlocale_screen()
+setlocale_screen(void)
 {
     int status;
 
@@ -2806,8 +2856,7 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 {
      int failed = 0;
      int sockfd;
-     int i, numbytes;
-     static char DirTitle[512];
+     int numbytes;
      GopherDirObj *NewDir = NULL;
 
      DebugGSplusPrint(ZeGopher,"Load_Index_or_Dir");
@@ -2820,7 +2869,8 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
      if ((sockfd = GSconnect(ZeGopher)) <0) {
 
 	  check_sock(sockfd, GSgetHost(ZeGopher), GSgetPort(ZeGopher));
-	  failed = 1;
+	  GDdestroy(NewDir);
+	  return(1);
      }
      else {
 	  if (GSgetType(ZeGopher) == A_DIRECTORY) {
@@ -2837,8 +2887,9 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 	  if (numbytes == 0) {
 
 	       Gplus_Error(sockfd);
-	       failed = 1;
-	       return(failed);
+	       closenet(sockfd);
+	       GDdestroy(NewDir);
+	       return(1);
 	  }
 
 	  if (GSisGplus(ZeGopher))
@@ -2858,8 +2909,9 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 	  }
 
 	  if (GSgetType(ZeGopher) == A_INDEX) {
-	       sprintf(DirTitle, "%s: %s", GSgetTitle(ZeGopher), Searchmungestr);
-	       GDsetTitle(NewDir, DirTitle);
+	       GDsetTitle(NewDir, GSgetTitle(ZeGopher));
+	       STRcat(NewDir->Title, ": ");
+	       STRcat(NewDir->Title, Searchmungestr);
 	  }
           else
 	       GDsetTitle(NewDir, GSgetTitle(ZeGopher));
@@ -2873,7 +2925,7 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 	  CurrentDir = NewDir;
 	  
      }
-     i = closenet(sockfd);
+     closenet(sockfd);
      return(failed);
 }
 
@@ -2885,8 +2937,8 @@ int
 process_request(GopherObj *ZeGopher)
 {
      int failed=0;
-     char ImageCmd[128];
-     char MovieCmd[128];
+     char ImageCmd[RCCOMMANDSIZE];
+     char MovieCmd[RCCOMMANDSIZE];
 
      if (GSisAsk(ZeGopher)) {
 	  char **askdata = AskBlock(ZeGopher);
@@ -2923,9 +2975,10 @@ process_request(GopherObj *ZeGopher)
 
      case A_GIF:
      case A_IMAGE:
-          if (!RCdisplayCommand(GlobalRC, "Image", "", ImageCmd) ||
+          if (!RCdisplayCommand(GlobalRC, "Image", "", ImageCmd,
+				sizeof(ImageCmd)) ||
 	      !strncasecmp(ImageCmd, "- none -", 8) ||
-	      ImageCmd == NULL || ImageCmd == '\0') {
+	      ImageCmd[0] == '\0') {
 	       CursesErrorMsg(Gtxt("Sorry, this machine doesn't support images",158));
 	       break;
 	  }
@@ -2968,19 +3021,21 @@ process_request(GopherObj *ZeGopher)
      case A_TELNET:
      case A_TN3270:
           {
-	      char type, buf[512];
+	      char type, buf[RCCOMMANDSIZE];
 
 	      if ((type=GSgetType(ZeGopher)) == A_TELNET &&
-	          (!RCdisplayCommand(GlobalRC, "Terminal/telnet", "", buf) ||
+	          (!RCdisplayCommand(GlobalRC, "Terminal/telnet", "", buf,
+				     sizeof(buf)) ||
 		   !strncasecmp(buf, "- none -", 8) ||
-	 	   buf == NULL || buf[0] == '\0')) {
+	 	   buf[0] == '\0')) {
 	          CursesErrorMsg(Gtxt("Sorry, telnet is not available.",157));
 		  break;
 	      }
 	      else if (type == A_TN3270 &&
-	          (!RCdisplayCommand(GlobalRC, "Terminal/tn3270", "", buf) ||
+	          (!RCdisplayCommand(GlobalRC, "Terminal/tn3270", "", buf,
+				     sizeof(buf)) ||
 		   !strncasecmp(buf, "- none -", 8) ||
-	 	   buf == NULL || buf[0] == '\0')) {
+	 	   buf[0] == '\0')) {
 	          CursesErrorMsg(Gtxt("Sorry, tn3270 is not available.",160));
 		  break;
 	      }
@@ -3015,9 +3070,10 @@ process_request(GopherObj *ZeGopher)
 	  break;
 
       case A_MOVIE:
-	  if (!RCdisplayCommand(GlobalRC, "video", "", MovieCmd) ||
+	  if (!RCdisplayCommand(GlobalRC, "video", "", MovieCmd,
+				sizeof(MovieCmd)) ||
 	      !strncasecmp(MovieCmd, "- none -", 8) ||
-	      MovieCmd == NULL || MovieCmd == '\0') {
+	      MovieCmd[0] == '\0') {
 		CursesErrorMsg(Gtxt("Sorry, this machine doesn't support movies",165));
 		break;
 	  }
@@ -3036,7 +3092,7 @@ process_request(GopherObj *ZeGopher)
 	  break;
      }
      if (GSisAsk(ZeGopher) && GSgetLocalFile(ZeGopher) != NULL) {
-	  unlink(GSgetLocalFile(ZeGopher));
+	  GSunlinkLocalFile(ZeGopher);
 	  GSsetLocalFile(ZeGopher, NULL);
      }
      (void)GSsetAskdata(ZeGopher, NULL);
@@ -3047,67 +3103,41 @@ process_request(GopherObj *ZeGopher)
 /*
  * Provide information about a gopher item...
  * Should use curses...  But....
+ *
+ * It goes to gripefile, or to the screen if gripefile is NULL.
  */
 
 void
-#ifdef DESCRIBE_GOPHER_GRIPE
-describe_gopher(char *banner, GopherStruct *ZeGopher, FILE *gripefile)
-                  
-#else
-                                 
-#endif
-               
-                         
+describe_gopher(const char *banner, GopherStruct *ZeGopher, FILE *gripefile)
 {
      char *tmpfilename;
-     char mkstemp_template[] = "/tmp/gopher-XXXXXX";
-     int  mkstemp_fd = -1;
      FILE *tmpfile;
      Blockobj *bl;
+     char *bname;
      int i,j, views;
-     GopherObj *infogs;
-
-     infogs = GSnew();
-     GSsetType(infogs, A_FILE);
-     GSsetTitle(infogs, Gtxt("Link Info",103));
+     GopherObj *infogs = NULL;
 
      GSgetginfo(ZeGopher, TRUE);
 
-#ifdef DESCRIBE_GOPHER_GRIPE
-     if (!gripefile)
-	goto normal_describe;
-     tmpfile = gripefile;
-     GSdestroy(infogs);
-     goto format_description;
-
-normal_describe:
-#endif
+     if (gripefile != NULL)
+	  tmpfile = gripefile;
+     else {
 #ifdef VMS
-     Gopenfile = tmpfilename = tempnam(NULL,NULL);
-     tmpfile = fopen(tmpfilename, "w");
+	  tmpfile = FIOmktemp(NULL, &tmpfilename);
 #else  /* ! VMS */
-#ifdef HAVE_MKSTEMP
-     mkstemp_fd = mkstemp(mkstemp_template);
-     tmpfilename = strdup(mkstemp_template);
-     Gopenfile = tmpfilename;
-     tmpfile = fdopen(mkstemp_fd, "w");
-#else /* ! HAVE_MKSTEMP */
-     Gopenfile = tmpfilename = tempnam("/tmp", "gopher");
-     tmpfile = fopen(tmpfilename, "w");
-#endif /* HAVE_MKSTEMP */
+	  tmpfile = FIOmktemp("/tmp", &tmpfilename);
 #endif /* VMS */
-     GSsetLocalFile(infogs, tmpfilename);
-     GSsetLocalView(infogs, "text/plain");
-     if (tmpfile == NULL) {
-	  CURexit(CursesScreen);
-	  fprintf(stderr, Gtxt("Couldn't make a tmp file!\n",83)), 
-	  CleanupandExit(-1);
+	  if (tmpfile == NULL) {
+	       CursesErrorMsg("Couldn't make a temporary file");
+	       return;
+	  }
+	  infogs = GSnew();
+	  GSsetType(infogs, A_FILE);
+	  GSsetTitle(infogs, Gtxt("Link Info",103));
+	  GSsetLocalFile(infogs, tmpfilename);
+	  GSsetLocalView(infogs, "text/plain");
+	  free(tmpfilename);
      }
-     free(tmpfilename);
-
-#ifdef DESCRIBE_GOPHER_GRIPE
-format_description:
-#endif
 
      GStoLink(ZeGopher, fileno(tmpfile), TRUE);
 
@@ -3125,9 +3155,10 @@ format_description:
 	  fputc('\n', tmpfile);
 	  /** Search out for specific blocks **/
 	  for (i=0; i<GSgetNumBlocks(ZeGopher); i++) {
-	       if (strcmp(BLgetName(GSgetBlock(ZeGopher, i)),"ABSTRACT")==0){
-		    bl = GSgetBlock(ZeGopher, i);
-		    fprintf(tmpfile, "%s\n---------\n\n",BLgetName(bl));
+	       bl = GSgetBlock(ZeGopher, i);
+	       bname = BLgetName(bl);
+	       if (bname != NULL && strcmp(bname, "ABSTRACT") == 0) {
+		    fprintf(tmpfile, "%s\n---------\n\n", bname);
 		    for (j=0; j < BLgetNumLines(bl); j++) {
 			 fprintf(tmpfile, "%s\n", BLgetLine(bl, j));
 		    }
@@ -3136,11 +3167,12 @@ format_description:
 	       }
 	  }
 
-	  fprintf(tmpfile, Gtxt("Size       Language      Document Type\n",146));
-	  fprintf(tmpfile, Gtxt("---------- ------------- ----------------------------\n",147));
+	  fputs(Gtxt("Size       Language      Document Type\n",146), tmpfile);
+	  fputs(Gtxt("---------- ------------- "
+		     "----------------------------\n",147), tmpfile);
 	  
 	  for (views=0; views< GSgetNumViews(ZeGopher); views++) {
-	       char *cp; 
+	       const char *cp;
 	       VIewobj *ZeView = GSgetView(ZeGopher, views);
 
 	       if (ZeView == NULL)
@@ -3152,7 +3184,7 @@ format_description:
 	       else
 		    cp = "";
 
-	       for (i=strlen(cp); i<11; i++)
+	       for (i=(int) strlen(cp); i<11; i++)
 		    fputc(' ', tmpfile);
 
 	       
@@ -3161,7 +3193,7 @@ format_description:
 		    fprintf(tmpfile, "%s", cp);
 	       else
 		    cp = VIgetLang(ZeView);
-	       for (i=(cp?strlen(cp):0); i<14; i++)
+	       for (i=(cp ? (int) strlen(cp) : 0); i<14; i++)
 		    fputc(' ', tmpfile);
 
 	       cp = VIgetType(ZeView);
@@ -3171,8 +3203,9 @@ format_description:
 
 	  for (i=0; i<GSgetNumBlocks(ZeGopher); i++) {
 	       bl = GSgetBlock(ZeGopher, i);
-	       if (strcmp(BLgetName(bl),"ADMIN")==0) {
-		    fprintf(tmpfile, Gtxt("\n\nServer Information\n",186));
+	       bname = BLgetName(bl);
+	       if (bname != NULL && strcmp(bname, "ADMIN") == 0) {
+		    fputs(Gtxt("\n\nServer Information\n",186), tmpfile);
 		    fprintf(tmpfile, "------------------\n");
 		    for (j=0; j < BLgetNumLines(bl); j++) {
 			 char *cp = BLgetLine(bl, j);
@@ -3190,10 +3223,9 @@ format_description:
 	  GSdestroy(server);
      }
 
-#ifdef DESCRIBE_GOPHER_GRIPE
-     if (gripefile)
-	return;
-#endif
+     if (gripefile != NULL)
+	  return;
+
      fclose(tmpfile);
 
      showfile(infogs);

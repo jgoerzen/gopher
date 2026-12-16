@@ -31,17 +31,17 @@ results to stdout.  The request is in the form of a tab-delimited .cache
 item.  For example:
 .PP
 .RS 3
-1Master Gopher at UMN	1/	gopher.tc.umn.edu	70
+1The Gopher Project	1/	gopherproject.org	70
 .RE
 .PP
 (Or in string notation)
 .PP
 .RS 3
-"1Master Gopher at UMN\\t1/\\tgopher.tc.umn.edu\\t70\\n"
+"1The Gopher Project\\t1/\\tgopherproject.org\\t70\\n"
 .RE
 .PP
 This example would result in the retrieval of the root directory from
-the Master Gopher.
+the Gopher Project.
 .PP
 Gophfilt's other mode permits the construction of a gopher request from
 arguments provided on the command line.  In this "manual" mode, at least
@@ -64,14 +64,15 @@ default port (CLIENT1_PORT from file conf.h) is used if not provided.
 field in the transmitted request.
 .PP
 -T specifies a receiver timeout in seconds.  This is the maximum time
-that gophfilt will wait for more data.  If the "timeout" return value
+that gophfilt will wait for more data.  It doesn't limit how long gophfilt
+waits for the program that reads its output.  If the "timeout" return value
 is noticed by the calling program, any data received to that point
 should be considered suspect.
 .PP
 To recreate using manual operation the request from our example, one
 would execute the following command.
 .PP
-gophfilt -t 1 -p 1/ -h gopher.tc.umn.edu -s 70
+gophfilt -t 1 -p 1/ -h gopherproject.org -s 70
 .PP
 .SH MORE EXAMPLES
 .PP

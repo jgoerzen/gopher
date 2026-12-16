@@ -88,11 +88,11 @@
 #include "compatible.h"
 
 Url *
-URLnew()
+URLnew(void)
 {
      Url *temp;
 
-     temp = (Url *) malloc(sizeof(Url));
+     temp = (Url *) STRalloc(NULL, sizeof(Url));
      temp->url  = STRnew();
      temp->Host = STRnew();
      temp->Port = -1;
@@ -125,60 +125,71 @@ URLdestroy(Url *url)
  */
 
 void
-URLfromGS(Url *url, GopherObj *gs, char *ticket)
+URLfromGS(Url *url, GopherObj *gs, const char *ticket)
 {
-     char u[2048], *path, *cp;
+     char *u, *path, *host, *cp;
+     size_t size;
 
-     *u = '\0';
      path  = GSgetPath(gs);
 
-     if (GSgetHost(gs) == NULL)
+     host = GSgetHost(gs);
+     if (host == NULL)
 	  return;
+
+     /* Tohexstr() can write three bytes for each one, and the rest of the URL
+	needs less than 64. */
+     size = strlen(host) + 64;
+     if (path != NULL)
+	  size += strlen(path);
+     if (ticket != NULL)
+	  size += strlen(ticket);
+     size *= 3;
+
+     if ((u = (char *) malloc(size)) == NULL)
+	  return;
+     *u = '\0';
 
      if ((GSgetType(gs) == A_TN3270) || (GSgetType(gs) == A_TELNET)) {
 	  /* [telnet|tn3270]://[host]@[login]:[port] */
-	  if (GSgetType(gs) == A_TELNET)
-	       strcpy(u,"telnet://");
-	  else
-	       strcpy(u,"tn3270://");
-	  Tohexstr(GSgetHost(gs), u + 9);
+	  snprintf(u, size, "%s://",
+		   (GSgetType(gs) == A_TELNET) ? "telnet" : "tn3270");
+	  Tohexstr(host, u + 9);
 	  if ( (path != NULL) && (*path != '\0') ) {
 	       cp = u + strlen(u);
 	       *(cp++) = '@';
 	       Tohexstr(path, cp);
 	  }
 	  snprintf(u + strlen(u), 
-		   sizeof(u) - strlen(u) - 1,
+		   size - strlen(u),
 		   ":%d", GSgetPort(gs));
      }
      else if (path != NULL)
      {
 	  if (strncmp(path, "GET /", 5) == 0) {
 	       /* http://[host]:[port][path without "GET "] */
-	       strcpy(u, "http://");
-	       Tohexstr(GSgetHost(gs), u+7);
+	       snprintf(u, size, "http://");
+	       Tohexstr(host, u+7);
 	       snprintf(u + strlen(u), 
-			sizeof(u) - strlen(u) - 1,
+			size - strlen(u),
 			":%d", GSgetPort(gs));
 	       Tohexstr(path + 4, u + strlen(u));
 	  } else if (strncmp(path, "ftp:", 4) == 0) {
 	       /** ftp://[host]/[pathname]; **/
 	       char *atsign;
 	       if (path[4] == '/' && path [5] == '/') {
-		    strcpy(u, path);
+		    snprintf(u, size, "%s", path);
 	       } else {
-		    strcpy(u, "ftp://");
-		    strcat(u, path + 4);
+		    snprintf(u, size, "ftp://%s", path + 4);
 		    atsign = strchr(u, '@');
 		    if (atsign != NULL) 
 			 Tohexstr( path + (atsign-u)-1, atsign );
 	       }
 	  } else {
 	       /* gopher://[host]:[port]/[type][path] */
-	       strcpy(u, "gopher://");
-	       Tohexstr(GSgetHost(gs), u + 9);
+	       snprintf(u, size, "gopher://");
+	       Tohexstr(host, u + 9);
 	       snprintf(u + strlen(u),
-			sizeof(u) - strlen(u) - 1,
+			size - strlen(u),
 			":%d/%c", GSgetPort(gs), GSgetType(gs));
 	       if (ticket != NULL && strlen(ticket) > 0)
 		    Tohexstr(ticket, u+strlen(u));
@@ -186,44 +197,8 @@ URLfromGS(Url *url, GopherObj *gs, char *ticket)
 	  }
      }
      URLset(url, u);
+     free(u);
 }
-
-/*
- * Hack gopher directories into an HTML type...
- */
-
-void
-URLmakeHTML(Url *url)
-{
-     char *cp = URLget(url);
-
-     if (cp == NULL) 
-	  return;
-
-     if (strncmp(cp, "gopher://", 9) != 0)
-	  return;
-
-     /** find the type character **/
-     cp = strchr(cp+10, '/');
-     
-     if (cp ==NULL)
-	  return;
-
-     /** Test link for current host **/
-/*   host = cp+10; 
-     if (strcasecmp(host, hostname) != 0) 
-	  return;*/
-     
-     cp ++;
-     /** cp is now pointed at the type character **/
-     
-     if (*cp == '1' && *(cp+1) == '1') {
-	  /** It's a directory **/
-	  *cp = 'h';
-	  *(cp+1) = 'h';
-     }
-}
-
 
 /*
  * Get the transport of the specified URL
@@ -277,18 +252,22 @@ URLparse(Url *url)
 	  return(FALSE);
 
      urlcp = strdup(urlcp);       /* This lets us scribble on the string */
+     if (urlcp == NULL)
+	  return(FALSE);
 
      cp = strstr(urlcp, "://");   /* skip over servicetype + "://" */
 
-     if (cp == NULL) 
+     if (cp == NULL) {
+	  free(urlcp);
 	  return(FALSE);
+     }
      
      cp += 3;
 
      cp3 = strchr(cp, '/');  /* end of login:passwd@host:port/ section */
 
      if (cp3 == NULL) {
-	  cp3 = cp + strlen(cp) + 1; /* No slash at the end... */
+	  cp3 = cp + strlen(cp);	/* No slash at the end... */
 	  URLsetPath(url, "/");
      } else {
 	  Fromhexstr(cp3, cp3);
@@ -367,7 +346,7 @@ URLparse(Url *url)
 	  URLsetHost(url, cp);
      }
 
-	  
+     free(urlcp);
      return(TRUE);
 }
 
@@ -407,15 +386,6 @@ URLgetUser(Url *url)
 	  URLparse(url);
      return(STRget(url->User));
 }     
-
-char *
-URLgetPass(Url *url)
-{
-     if (STRget(url->Pass) == NULL)
-	  URLparse(url);
-     return(STRget(url->Pass));
-}     
-
 
 char
 URLgetGophType(Url *url)

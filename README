@@ -14,12 +14,12 @@ announcements: Release notes, public announcements about Gopher, etc.
 coders:       Files of note to Gopher developers.
 
 debian:       Files to build gopher on Debian.  Also,
-              debian/changelog is the place to look for all recent
-              changes.
+              debian/changelog lists the changes before version 4.0.0.
 
 doc:          The documentation for all parts of the distribution.
               Look here *first*.  Important files:
                    INSTALL   -- Installation instructions
+                   changelog.md -- Changes in version 4.0.0 and later
                    *.changes -- Stuff that's changed from version to version
                    man pages, etc.
                    PLATFORMS -- Info on support of different platforms

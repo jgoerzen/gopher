@@ -1,0 +1,25 @@
+name: Upload Gopher binaries
+description: >-
+  Upload the gopher and gophfilt programs as a build artifact, for
+  release.yml to download and package later.
+inputs:
+  label:
+    description: >-
+      Artifact label, and its final release asset base name, e.g.
+      gopher-linux-amd64-3.0.20 or gopher-freebsd-amd64-3.0.20
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Collect programs
+      shell: bash
+      run: |
+        mkdir dist
+        cp gopher/gopher gophfilt/gophfilt dist/
+
+    - name: Upload programs
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.label }}
+        path: dist
+        if-no-files-found: error

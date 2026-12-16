@@ -161,6 +161,54 @@ object/libgopher.a: $(srcdir)/object/*c $(srcdir)/object/*h
 	@echo "Making Objects"
 	(cd object; $(MAKE) $(MFLAGS) all)
 
+# Unit tests.  These need the check library.
+#
+# One rule builds tests/unit/bin/NAME from tests/unit/NAME.c for everything in
+# UNIT_TESTS.  BSD make doesn't have "%" rules, so each program depends on all
+# of the test sources.
+#
+# test_alloc includes source files from object/ so that it can replace
+# malloc().  This works because we link with the archive, and the linker leaves
+# out the object files that such a test replaces.
+#
+# BSD make doesn't have $(shell) either, so run pkg-config in the rule.
+# --static adds the libraries that a static libcheck.a needs.
+CHECK_LIBS_CMD = pkg-config --cflags --libs --static check 2>/dev/null || \
+	echo "-lcheck"
+
+UNIT_CFLAGS = $(OPT) @CFLAGS@ $(INTLOPTS) $(DEBUGGING) \
+	$(INCFLAG). $(INCFLAG)$(srcdir) $(INCFLAG)$(srcdir)/object \
+	$(INCFLAG)$(srcdir)/tests/unit
+
+UNIT_DEPS = $(srcdir)/tests/unit/*.c $(srcdir)/tests/unit/unit.h \
+	object/libgopher.a
+
+UNIT_TESTS = tests/unit/bin/test_daarray \
+	tests/unit/bin/test_gopherdir \
+	tests/unit/bin/test_url \
+	tests/unit/bin/test_locale \
+	tests/unit/bin/test_util \
+	tests/unit/bin/test_debug \
+	tests/unit/bin/test_fileio \
+	tests/unit/bin/test_strstring \
+	tests/unit/bin/test_views \
+	tests/unit/bin/test_bufcopy \
+	tests/unit/bin/test_gopherobj \
+	tests/unit/bin/test_alloc
+
+check: objects $(UNIT_TESTS)
+	@status=0; \
+	for t in $(UNIT_TESTS); do \
+		./$$t || status=1; \
+	done; \
+	exit $$status
+
+$(UNIT_TESTS): $(UNIT_DEPS)
+	@mkdir -p tests/unit/bin
+	CHECKLIBS=`$(CHECK_LIBS_CMD)`; \
+	$(CC) $(UNIT_CFLAGS) -o $@ $(srcdir)/tests/unit/$(@F).c \
+		object/libgopher.a $$CHECKLIBS @LIBS@
+
 install:
 	(cd object;   $(MAKE) $(MFLAGS) install);
 	(cd gopher;   $(MAKE) $(MFLAGS) install);
@@ -172,6 +220,7 @@ clean:
 	(cd object; 	$(MAKE) $(MFLAGS) clean)
 	(cd gophfilt;   $(MAKE) $(MFLAGS) clean)
 	(cd doc; 	$(MAKE) $(MFLAGS) clean)
+	-rm -rf tests/unit/bin
 	-rm -f "examples/Sample Directory/wais-index/index."*
 
 distclean: spotless

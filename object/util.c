@@ -132,6 +132,7 @@
 #include <stdio.h>
 #include <signal.h>
 #include <setjmp.h>
+#include <limits.h>
 
 #include "boolean.h"
 #include "util.h"
@@ -147,43 +148,60 @@
 static FileIO *Gfio = NULL;
 static int Oldsockfd = -1;
 
-boolean ControlCpressed = 0;
-jmp_buf Jmpenv;			/* Save environment for jump from ctrlc */
+volatile sig_atomic_t ControlCpressed = 0;
+CtrlcJmpbuf Jmpenv;		/* Save environment for jump from ctrlc */
 
+/*
+ * The usual SIGINT handler.  It can only call functions that are safe in a
+ * signal handler.
+ */
 void
 controlc(int sig)
 {
      ControlCpressed = TRUE;
-     reprimeControlc();
+     (void) signal(SIGINT, controlc);
 }
 
+/*
+ * The SIGINT handler for interruptable operations, which puts controlc back,
+ * sets ControlCpressed, and jumps to Jmpenv.
+ */
 void
 controlcJmp(int sig)
 {
-     	Debug("controlcJmp",NULL);
-	controlc(sig);
-	longjmp(Jmpenv,1);
+     controlc(sig);
+     CTRLClongjmp(Jmpenv, 1);
 }
 
 
+/*
+ * Like read(), but returns 1 right away if ControlCpressed is set, and -1 if
+ * the user hits Control-C while we're reading.  Also returns -1, with errno
+ * set to EINVAL, if nbytes is negative.
+ */
 int interruptable_read(int fd, char *ptr, int nbytes)
 {
      int retval;
 
      if (ControlCpressed) { /* Already interrupted */
-	  Debug("interruptable_read:already interrupted\r\n",NULL);
+	  Debugmsg("interruptable_read:already interrupted\r\n");
 	  return(1);
      }
-     
-     if (signal(SIGINT, controlcJmp) == SIG_ERR)
-	  perror("signal died:\n"), exit(-1);
-     
-     if (setjmp(Jmpenv)) {
-	  /* Note controlcJmp will reprime controlc and set flag*/
-	  Debug("interruptable_read triggered\r\n",NULL);
+     if (nbytes < 0) {
+	  errno = EINVAL;
 	  return(-1);
      }
-     retval = read(fd, ptr, nbytes);
+     
+     if (CTRLCsetjmp(Jmpenv)) {
+	  /* Note controlcJmp will reprime controlc and set flag*/
+	  Debugmsg("interruptable_read triggered\r\n");
+	  return(-1);
+     }
+     if (signal(SIGINT, controlcJmp) == SIG_ERR)
+	  perror("signal died:\n"), exit(-1);
+
+     /* Never more than nbytes, so it fits in an int */
+     retval = (int) read(fd, ptr, (size_t) nbytes);
      reprimeControlc();
      return(retval);
 }
@@ -191,7 +209,7 @@ int interruptable_read(int fd, char *ptr, int nbytes)
 
 /* Place this after the code to be interruptable*/
 void
-reprimeControlc()
+reprimeControlc(void)
 {
      if (signal(SIGINT, controlc) == SIG_ERR)
 	  perror("signal died:\n"), exit(-1);
@@ -237,13 +255,26 @@ int closenet(int s)
 
 static void CheckGfio(int fd)
 {
-     
-     if (Gfio == NULL || Oldsockfd != fd) {
-	  Oldsockfd = fd;
-	  if (Gfio != NULL)
-	       FIOdestroy(Gfio);
+     if (Gfio == NULL)
 	  Gfio = FIOopenfd(fd, IS_SOCKET(fd));
+     else if (Oldsockfd != fd) {
+	  /* Throw away the data from the other descriptor */
+	  FIOsetfd(Gfio, fd);
+	  FIOsetSocket(Gfio, IS_SOCKET(fd));
+	  FIOsetBufIndex(Gfio, -1);
      }
+     Oldsockfd = fd;
+}
+
+/*
+ * Throw away the buffer of readline(), readtext(), readtoken(), and
+ * readrecvbuf().  Call this for a new descriptor, since it can have the same
+ * number as one that was closed.
+ */
+
+void readreset(void)
+{
+     Oldsockfd = -1;
 }
 
 
@@ -252,7 +283,9 @@ static void CheckGfio(int fd)
 /* Read "n" bytes from a descriptor.
  * Use in place of read() when fd is a stream socket
  *
- * Returns the number of total bytes read.
+ * Returns the number of total bytes read, which is less than nbytes if the
+ * data ends or read() fails partway.  Returns a negative value if read()
+ * fails before we get anything.
  */
 
 int readn(int fd, char *ptr, int nbytes)
@@ -267,15 +300,19 @@ int readn(int fd, char *ptr, int nbytes)
 #if defined(VMS) && defined(MULTINET)
 	  nread = IS_SOCKET(fd) ? socket_read(fd, ptr, nleft) : read(fd, ptr, nleft);
 #else
-	  nread = read(fd, ptr, nleft);
+	  /* Never more than nleft, so it fits in an int */
+	  nread = (int) read(fd, ptr, (size_t) nleft);
 #endif
 #endif
 #if defined(VMS) && (defined(UCX) || defined(CMUIP) || defined(NETLIB))
           if (nread < 0 && errno == EPIPE)
 	       break;
 #endif
-	  if (nread < 0)
+	  if (nread < 0) {
+	       if (nleft < nbytes)
+		    break;	/* return what we have so far */
 	       return(nread);	/* error, return <0 */
+	  }
 	  else if (nread == 0)	/* EOF */
 	       break;
 	  
@@ -295,19 +332,22 @@ int readn(int fd, char *ptr, int nbytes)
  */
 
 int 
-writen(int fd, char *ptr, int nbytes)
+writen(int fd, const char *ptr, int nbytes)
 {
      int nleft, nwritten;
      
      nleft = nbytes;
      while(nleft > 0) {
 #if defined(VMS) && (defined(WOLLONGONG) || defined(CMUIP) || defined(NETLIB))
-	  nwritten = IS_SOCKET(fd) ? netwrite(fd, ptr, nleft) : write(fd, ptr, nleft);
+	  nwritten = IS_SOCKET(fd) ? netwrite(fd, (char *) ptr, nleft) :
+	       write(fd, ptr, nleft);
 #else
 #if defined(VMS) && defined(MULTINET)
-	  nwritten = IS_SOCKET(fd) ? socket_write(fd, ptr, nleft) : write(fd, ptr, nleft);
+	  nwritten = IS_SOCKET(fd) ? socket_write(fd, (char *) ptr, nleft) :
+	       write(fd, ptr, nleft);
 #else
-	  nwritten = write(fd, ptr, nleft);
+	  /* Never more than nleft, so it fits in an int */
+	  nwritten = (int) write(fd, ptr, (size_t) nleft);
 #endif
 #endif
 	  if (nwritten <= 0)
@@ -326,9 +366,9 @@ writen(int fd, char *ptr, int nbytes)
  * a -1 is returned. Otherwise zero is returned.
  */
 
-int writestring(int fd, char *stringptr)
+int writestring(int fd, const char *stringptr)
 {
-     int length;
+     size_t length;
 
 /*     Debug("writing: %s\n",stringptr);*/
 
@@ -336,7 +376,8 @@ int writestring(int fd, char *stringptr)
 	  return(0);
 
      length = strlen(stringptr);
-     if (writen(fd, stringptr, length) != length) {
+     if (length > INT_MAX ||
+	 writen(fd, stringptr, (int) length) != (int) length) {
 	  Debugmsg("writestring: writen failed\n");
 	  return(-1);
      }
@@ -376,40 +417,29 @@ int readrecvbuf(int sockfd, char *buf, int len)
 int 
 readline(int fd, char *ptr, int maxlen)
 {
-     int n;
-
      CheckGfio(fd);
 
      if (Gfio == NULL)
 	  return(-1);
      
-     n = FIOreadline(Gfio, ptr, maxlen);
-     Debug("readline: %s\n", ptr);
-
-     return(n);
+     return(FIOreadline(Gfio, ptr, maxlen));
 }
 
 
 /*
  * Read a line from the file/socket, Read the line one byte at a time,
  * looking for the token.  We nuke the token from the returned string.
- * We return the number of characters up to, but not including,
- * the null (the same as strlen(3))
+ * We return the number of bytes read, including the token.
  */
 
 int 
 readtoken(int fd, char *ptr, int maxlen, char zechar)
 {
-     int bytesread;
-
      CheckGfio(fd);
      if (Gfio == NULL)
 	  return(-1);
      
-     bytesread = FIOreadtoken(Gfio, ptr, maxlen, zechar);
-     
-     Debug("readtoken: %s\n", (ptr-bytesread));
-     return(bytesread);
+     return(FIOreadtoken(Gfio, ptr, maxlen, zechar));
 }
 
 
@@ -422,7 +452,7 @@ sreadword(char *input, char *output, int maxlen)
      for (n=0; n < maxlen; n++) {
 	  c = *input++;
 	  *output++ = c;
-	  if (isspace(c)) {
+	  if (isspace((unsigned char) c)) {
 	       *(output - 1) = '\0';
 	       break;
 	  }
@@ -445,7 +475,7 @@ sreadword(char *input, char *output, int maxlen)
 void
 ZapCRLF(char *inputline)
 {
-     int len;
+     size_t len;
 
      len = strlen(inputline);
 
@@ -465,19 +495,60 @@ ZapCRLF(char *inputline)
 }
 
 /*
+ * Read a line of text, or a part of a long one, into ptr without the line end
+ * (LF, CR LF, or a CR at the end of the data).  maxlen must be at least 3.
+ * *eol is TRUE if we got to the end of the line, and FALSE if there's more of
+ * it or the data ended without a newline.
+ *
+ * Returns the number of bytes read (including any stripped line end), 0 at
+ * the end of the data, or a negative value on an error before reading data.
+ */
+
+int
+readtext(int fd, char *ptr, int maxlen, boolean *eol)
+{
+     int n, more;
+
+     *eol = FALSE;
+     n = readline(fd, ptr, maxlen - 1);
+     if (n <= 0)
+	  return(n);
+
+     /*
+      * Keep CR and LF together.  Only read again if the buffer was full, since
+      * otherwise the CR is at the end of the data or before an error.
+      */
+     if (ptr[n - 1] == '\r') {
+	  more = (n == maxlen - 2) ? readline(fd, ptr + n, 2) : 0;
+	  if (more > 0)
+	       n += more;
+	  else
+	       ptr[n - 1] = '\0';
+     }
+
+     if (ptr[n - 1] == '\n') {
+	  *eol = TRUE;
+	  ptr[n - 1] = '\0';
+	  if (n > 1 && ptr[n - 2] == '\r')
+	       ptr[n - 2] = '\0';
+     }
+     return(n);
+}
+
+/*
  *  Utilities for dealing with HTML junk
  */
 
 static boolean *acceptable;
 static boolean acceptable_inited = FALSE;
 
-static void init_acceptable()
+static void init_acceptable(void)
 {
     unsigned int i;
-    char * good = 
+    const char *good =
       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./-_$";
 
-    acceptable = (boolean*) malloc(sizeof(boolean) * 256);
+    acceptable = (boolean*) STRalloc(NULL, sizeof(boolean) * 256);
 
     for(i=0; i<256; i++) 
 	 acceptable[i] = FALSE;
@@ -524,22 +595,25 @@ to_hex(char c)
  * Replace hex escape sequences with the proper codes...
  *
  * input and output can be the same if you want
+ *
+ * An escape sequence that's cut off at the end is dropped.
  */
 
 void
 Fromhexstr(char *input, char *output)
 {
      char c;
-     unsigned int b;
+     int b;
 
      while (*input) {
 	  if (*input == '%') {
+	       if (input[1] == '\0' || input[2] == '\0')
+		    break;
 	       input++;
 	       c = *input++;
 	       b = from_hex(c);
 	       c = *input++;
-	       if (!c) break;
-	       *output++ = (b<<4) + from_hex(c);
+	       *output++ = (char) ((b<<4) + from_hex(c));
 	  }
 	  else 
 	       *output++ = *input++;
@@ -547,9 +621,17 @@ Fromhexstr(char *input, char *output)
      *output = '\0';
 }
 	  
+/*
+ * Copy input to output, with hex escapes for bytes that aren't in the list in
+ * init_acceptable().  output needs room for three times the length of input
+ * plus a terminator.
+ */
+
 void
-Tohexstr(char *input, char *output)
+Tohexstr(const char *input, char *output)
 {
+     unsigned char c;
+
      if ( (input == NULL) || (output == NULL) )
 	  return;
 
@@ -558,37 +640,20 @@ Tohexstr(char *input, char *output)
      
      while (*input) {
 
-	  if (acceptable[(int)*input] == TRUE) {
-	       *output++ = *input++;
+	  c = (unsigned char) *input++;
+
+	  if (acceptable[c] == TRUE) {
+	       *output++ = (char) c;
 	  }
 	  else {
 	       *output++ = '%';
-	       *output++ = hex[*input >> 4];
-	       *output++ = hex[*input & 15];
-	       input++;
+	       *output++ = hex[c >> 4];
+	       *output++ = hex[c & 15];
 	  }
      }
 
      *output = '\0';
 }
-
-/*
- * This fcn hexifies everything
- */
-
-void
-Hexall(char *input, char *output)
-{
-     while (*input) {
-
-	  *output++ = hex[*input >> 4];
-	  *output++ = hex[*input & 15];
-	  input++;
-     }
-
-     *output = '\0';
-}
-
 
 /*
  * String insensitive strstr
@@ -623,7 +688,7 @@ strcasestr(char *inputline, char *match)
 char *
 skip_whitespace(char *str)
 {
-     while (isspace(*str) && *str!='\0')
+     while (isspace((unsigned char) *str) && *str!='\0')
 	  str++;
 
      return(str);
@@ -646,24 +711,19 @@ static struct {
      long xxx;
 } netlib_iosb;
 
-void netlib_ast (param)
-int param;
+void netlib_ast (int param)
 {
      SYS$SETEF (0);
 }
 
-int netclose (channel)
-int channel;
+int netclose (int channel)
 {
      NET_DEASSIGN (&channel);
 
      return (0);
 }
 
-int netread (channel, buffer, length)
-int channel;
-char *buffer;
-int length;
+int netread (int channel, char *buffer, int length)
 {
      struct {
           long len;
@@ -689,10 +749,7 @@ int length;
      return (netlib_iosb.size);
 }
 
-int netwrite (channel, buffer, length)
-int channel;
-char *buffer;
-int length;
+int netwrite (int channel, char *buffer, int length)
 {
      struct {
           long len;
@@ -731,8 +788,7 @@ static struct {
 } cmu_iosb;
 globalvalue NET$_CC; /* Connection Closing */
 
-int netclose (channel)
-  int channel;
+int netclose (int channel)
 {
      int status;
 
@@ -743,10 +799,7 @@ int netclose (channel)
      return (0);
 }
 
-int netread (channel, buffer, length)
-  int channel;
-  char *buffer;
-  int length;
+int netread (int channel, char *buffer, int length)
 {
      int status;
 
@@ -763,10 +816,7 @@ int netread (channel, buffer, length)
      return (cmu_iosb.size);
 }
 
-int netwrite (channel, buffer, length)
-  int channel;
-  char *buffer;
-  int length;
+int netwrite (int channel, char *buffer, int length)
 {
      int status;
 

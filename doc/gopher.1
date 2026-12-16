@@ -33,6 +33,9 @@ omitted you will use the default port specified at your site.  The
 more or less standard and accepted Gopher port number on the
 Internet is 70.
 .PP
+You can add more pairs of a hostname and a port after the first one.  If a
+server doesn't answer or has no menu, the client tries the next one.
+.PP
 .SH OPTIONS
 .TP
 -b
@@ -208,19 +211,28 @@ options.
 
 .SH ENVIRONMENT VARIABLES
 The client also checks for environment variables for its configuration
-information.  The following variables can be used:
+information.  These take precedence over ~/.gopherrc, and are written to it
+when the client saves its options, but they are ignored with the -s and -S
+options.  The following variables can be used:
 .TP
 GOPHER_TELNET:
-The program used to connect to telnet services
+The program used to connect to telnet services.  %s is replaced with the
+host name, which is added to the end of the command if there is no %s.
 .TP
 GOPHER_TN3270:
-The program used to connect to TN3270 services
+The program used to connect to TN3270 services.  The host name is used in
+the same way as in GOPHER_TELNET.
 .TP
 GOPHER_HTML:
-The program used to read HyperText Markup Language documents.
+The program used to read HyperText Markup Language documents.  The URL is
+added to the end of the command.
 .TP
 GOPHER_PRINTER:
-The program used to print from a pipe.
+The program used to print text files.  %s is replaced with the name of the
+file, which is added to the end of the command if there is no %s.
+.PP
+The commands in GOPHER_TELNET, GOPHER_TN3270, and GOPHER_HTML can't contain a
+comma.
 
 .SH FILES
 .TP

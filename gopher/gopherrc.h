@@ -56,6 +56,7 @@
 #define GOPHERRC_H
 
 #include "String.h"
+#include "BUFcopy.h"
 #include "DAarray.h"
 #include "GSgopherobj.h"
 #include "GDgopherdir.h"
@@ -85,20 +86,22 @@ typedef struct gopherrcmap_struct RCMapObj;
 RCMapObj *RCMnew(void);
 void     RCMdestroy(RCMapObj *rcm);
 void     RCMinit(RCMapObj *rcm);
-void     RCMdestroy(RCMapObj *rcm);
 
 /** Dynamic Array of the above... **/
 /*** Definitions for an Array of extension objects ***/
 
 typedef DynArray RCMAarray;
-#define RCMAnew()            (RCMAarray *)(DAnew(20,RCMnew,NULL,RCMdestroy,RCMcpy))
+#define RCMAnew()            \
+     (RCMAarray *)(DAnew(20, RCMnewDA, NULL, RCMdestroyDA, RCMcpyDA))
 #define RCMAdestroy(a)       (DAdestroy(a))
 #define RCMAgetEntry(a,b)    (RCMapObj *)(DAgetEntry((DynArray*)a,b))
 #define RCMAadd(a,b)         (DApush(((DynArray*)a),((char*)b)))
 #define RCMAgetNumEntries(a) (DAgetTop((DynArray*)a))
 
-int     RCMAviewSearch(RCMAarray *rcma, char *view);
+int     RCMAviewSearch(RCMAarray *rcma, const char *view);
 boolean RCMAfromLine(RCMAarray *rcma, char *line);
+boolean RCMAsetCommands(RCMAarray *rcma, const char *view, const char *display,
+			const char *print);
 void    RCMAtoFile(RCMAarray *rcma, FileIO *fio);
 
 
@@ -140,26 +143,33 @@ void    RCfromFile(RCobj *rc, FileIO *rcfio);
 void    RCtoFile(RCobj *rc);
 boolean RCisGlobalNew(void);
 
-#endif
+/*
+ * Size of a buffer for a line of gopherrc
+ */
+#define RCLINESIZE 512
 
-/* Prototypes */
-RCMapObj *RCMnew(void);
-void RCMdestroy(RCMapObj *rcm);
-void RCMinit(RCMapObj *rcm);
+/*
+ * Size of a buffer for a command, which is a line of gopherrc plus the name
+ * of a temporary file
+ */
+#define RCCOMMANDSIZE 1024
+
 void RCMcpy(RCMapObj *dest, RCMapObj *orig);
-void RCMdisplayCommand(RCMapObj *rcm, char *filename, char *line);
-void RCMprintCommand(RCMapObj *rcm, char *filename, char *line);
-int RCMAviewSearch(RCMAarray *rcma, char *view);
-boolean RCMAfromLine(RCMAarray *rcma, char *line);
-void RCMAtoFile(RCMAarray *rcma, FileIO *fio);
-RCobj *RCnew(void);
-void RCfromFile(RCobj *rc, FileIO *rcfio);
+void *RCMnewDA(void);
+void  RCMdestroyDA(void *elem);
+void  RCMcpyDA(void *dest, void *orig);
+boolean RCMdisplayCommand(RCMapObj *rcm, const char *filename, char *line,
+		  size_t size);
+boolean RCMprintCommand(RCMapObj *rcm, const char *filename, char *line,
+		  size_t size);
 void RCfromENV(RCobj *rc);
 void RCfromUser(RCobj *rc);
 void RCreadGlobalRC(RCobj *rc);
-void RCsetdefs(RCobj *rc);
-void RCtoFile(RCobj *rc);
-boolean RCdisplayCommand(RCobj *rc, char *view, char *filename, char *line);
-boolean RCprintCommand(RCobj *rc, char *view, char *filename, char *line);
-boolean RCisGlobalNew(void);
+const char *RCgetDisplaycmd(RCobj *rc, const char *view);
+boolean RCdisplayCommand(RCobj *rc, const char *view, const char *filename,
+			 char *line, size_t size);
+boolean RCprintCommand(RCobj *rc, const char *view, const char *filename,
+		       char *line, size_t size);
+
+#endif /* GOPHERRC_H */
 

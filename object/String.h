@@ -86,12 +86,16 @@ Though your milage may vary...
 
 #ifdef HAVE_STRING_H
 /* Define __USE_GNU for string.h so strcasestr gets included. 
-   (also _GNU_SOURCE for other systems) */
+   (also _GNU_SOURCE for other systems)
+
+   Don't undefine _GNU_SOURCE afterwards, since every musl header checks it
+   before declaring things like vfork(). */
 #define __USE_GNU
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <string.h>
 #undef __USE_GNU
-#undef _GNU_SOURCE
 #endif
 
 #ifdef HAVE_STRINGS_H

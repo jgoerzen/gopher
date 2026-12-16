@@ -53,8 +53,13 @@
 #include "String.h"
 #include "DAarray.h"
 #include "STRstring.h"
+#include "BUFcopy.h"
 #include "fileio.h"
 #include <ctype.h>
+
+/* The message set in the catalogs.  We can't use NL_SETD, since it's 0 on some
+   systems and gencat wants a set number greater than 0. */
+#define GTXT_SET 1
 
 nl_catd	     Gcatd	 = (nl_catd) -1;
 
@@ -68,17 +73,15 @@ String *msgLocale = NULL;
 typedef	DynArray GtxtArray;
 GtxtArray     *GtxtMsgs	 = (GtxtArray *) NULL;
 
-#define GtxtNew	    STRnew
-#define GtxtInit    STRinit
-#define GtxtCopy    STRcpy
-#define GtxtDestroy STRdestroy
+#define GtxtNew	    STRnewDA
+#define GtxtInit    STRinitDA
+#define GtxtCopy    STRcpyDA
+#define GtxtDestroy STRdestroyDA
 
 /*************** Public interfaces ***************/
 
-char *
-Gtxt (defaultString, msgNumber)
-     char *defaultString;
-     int msgNumber;
+const char *
+Gtxt (const char *defaultString, int msgNumber)
 {
      String    *msgString;
 
@@ -93,7 +96,7 @@ Gtxt (defaultString, msgNumber)
 #ifndef NO_XPGCAT
 	  if (STRlen(msgString) == 0) {
 	       STRset(msgString,
-		      catgets(Gcatd, NL_SETD, msgNumber, defaultString));
+		      catgets(Gcatd, GTXT_SET, msgNumber, defaultString));
 	  }
 #endif
 	  if (STRget(msgString) != NULL)
@@ -103,7 +106,7 @@ Gtxt (defaultString, msgNumber)
 #ifdef NO_XPGCAT
      return defaultString;
 #else
-     return (catgets(Gcatd, NL_SETD, msgNumber, defaultString));
+     return (catgets(Gcatd, GTXT_SET, msgNumber, defaultString));
 #endif
 }
 
@@ -112,9 +115,7 @@ Gtxt (defaultString, msgNumber)
 #endif
 
 nl_catd
-Gtxtopen (catname, flags)
-     char *catname;
-     int   flags;	    /* not used */
+Gtxtopen (const char *catname, int flags)
 {
 #ifdef NO_XPGCAT
      FileIO    *fio = NULL;
@@ -145,11 +146,12 @@ Gtxtopen (catname, flags)
 	       return Gcatd;
 	  }
 
-	  while (FIOreadline(fio, inputline, sizeof(inputline))) {
+	  while (FIOreadline(fio, inputline, sizeof(inputline)) > 0) {
+	       ZapCRLF(inputline);
 	       if (*inputline == '$') {
 		    if (strncmp(inputline + 1, "quote ", 6)==0)
 			 quotechar = *(inputline + 7);
-	       } else if (isdigit(*inputline)) {
+	       } else if (isdigit((unsigned char) *inputline)) {
 		    char *cp, *cp2;
 		    int  msgNumber;
 
@@ -167,13 +169,11 @@ Gtxtopen (catname, flags)
 			      }
 			 } else {
 			      cp = inputline;
-			      while (isdigit(*cp))
+			      while (isdigit((unsigned char) *cp))
 				   cp++;
-			      cp++; /* skip exactly one char after number */
-
-			      cp2 = cp + strlen(cp);
-			      if (*cp2 == '\n')  /* strip trailing return */
-				   *cp2 = '\0';
+			      /* skip exactly one char after number */
+			      if (*cp != '\0')
+				   cp++;
 			 }
 			 if (cp != NULL) {
 			      if (DAgetNumitems(GtxtMsgs) < msgNumber) {
@@ -204,9 +204,7 @@ Gtxtopen (catname, flags)
 
 #ifndef VMS
 char *
-Gtxtlocale(type, str)
-     int type;
-     char *str;
+Gtxtlocale(int type, const char *str)
 {
 #ifdef NO_XPGCAT
 # ifdef LC_MESSAGES
@@ -271,11 +269,7 @@ extern	GopherDirObj	*setlocale_LangDir;
  */
 
 char *
-catgets(junk1, junk2, code, msg_default)
-    int junk1;
-    int junk2;
-    int code;
-    char *msg_default;
+catgets(int junk1, int junk2, int code, char *msg_default)
 {
     struct  dsc$descriptor_s buf_;
 static
@@ -314,26 +308,26 @@ catopen(char *filespec, int junk)
     $DESCRIPTOR(image_,GOPHERMSGS_DEV);
     char    *file;
     char    *cp;
+    String  *symbol;
 
     filespec_.dsc$b_dtype = symbol_.dsc$b_dtype = DSC$K_DTYPE_T;
     filespec_.dsc$b_class = symbol_.dsc$b_class = DSC$K_CLASS_S;
     if ((cp=strstr(filespec, "GOPHER_MSG")) == NULL)
 	return(SS$_IVLOGNAM);
-    file = (char *)malloc(sizeof(char)*(strlen(cp)+1));
-    strcpy(file,cp);
+    file = STRdupl(cp);
     GTXT_language = strstr(file,"_MSG") + strlen("_MSG");
     cp = strrchr(GTXT_language,'.');
     if (cp)
         *cp = '\0';
-    symbol_.dsc$a_pointer = (char *)malloc(sizeof(char)*(strlen("GOPHER_LANG")
-				    +1+strlen(GTXT_language)));
-    strcpy(symbol_.dsc$a_pointer,"GOPHER_LANG");
-    strcat(symbol_.dsc$a_pointer,GTXT_language);
+    symbol = STRnew();
+    STRset(symbol, "GOPHER_LANG");
+    STRcat(symbol, GTXT_language);
+    symbol_.dsc$a_pointer = STRget(symbol);
     symbol_.dsc$w_length = strlen(symbol_.dsc$a_pointer);
     filespec_.dsc$a_pointer = file;
     filespec_.dsc$w_length = strlen(filespec_.dsc$a_pointer);
     status = LIB$FIND_IMAGE_SYMBOL(&filespec_,&symbol_,&value,&image_);
-    free(symbol_.dsc$a_pointer);
+    STRdestroy(symbol);
     free(file);
     if (status == SS$_NORMAL) {
 	GTXT_facility = value;
@@ -378,7 +372,9 @@ setlocale(char *x, char *y)
     int	 status;
     int  defaultLang = -1;
     char fname[256], *cp;
-    char command[256];
+    String *command;
+    char gtype[2];
+    int  devlen;
     char iso_language[33];
     GopherObj *tmpgs = NULL;
     static struct
@@ -391,8 +387,13 @@ setlocale(char *x, char *y)
 
     iso_language[0] = '\0';
 
-    if (getenv("LC_MESSAGES") != NULL) 
-	strcpy(iso_language,getenv("LC_MESSAGES"));
+    if (getenv("LC_MESSAGES") != NULL) {
+	if (!BUFcopy(iso_language, sizeof(iso_language),
+		     getenv("LC_MESSAGES"))) {
+	    fprintf(stderr, "LC_MESSAGES is too long\n");
+	    iso_language[0] = '\0';
+	}
+    }
     else {	/*  Test SYS$LANGUAGE using LIB$GET_USERS_LANGUAGE() */
 	language_.dsc$w_length = sizeof(iso_language)-1;
 	language_.dsc$a_pointer = iso_language;
@@ -407,15 +408,16 @@ setlocale(char *x, char *y)
 	iso_language[strlen(iso_language)-1] = '\0';
 
     if (iso_language[0] == '\0')
-	strcpy(iso_language,"*");
+	(void) BUFcopy(iso_language, sizeof(iso_language), "*");
 
-    if ((cp=strchr(GOPHERMSGS_DEV, ':')) != NULL) {
-        strcpy(fname, GOPHERMSGS_DEV);
-	sprintf(cp=strchr(fname, ':'), ":gopher_msg_%s.exe", iso_language);
-    } else {
-        snprintf(fname, sizeof(fname),
-		 "GopherP_Dir:gopher_msg_%s.exe", iso_language);
-    }
+    if ((cp=strchr(GOPHERMSGS_DEV, ':')) != NULL)
+	devlen = cp - GOPHERMSGS_DEV;
+    else
+	devlen = 0;
+    if (!BUFprintf(fname, sizeof(fname), "%.*s:gopher_msg_%s.exe",
+		   devlen ? devlen : (int) strlen("GopherP_Dir"),
+		   devlen ? GOPHERMSGS_DEV : "GopherP_Dir", iso_language))
+	return;
 
     /*	Scan for fname; on a hit, activate the image and get menu message */
     wild_fab = cc$rms_fab;
@@ -434,6 +436,7 @@ setlocale(char *x, char *y)
         return;  /* The while loop will hang if wild_fab is invalid */
 
     Gcatd = (nl_catd) 1;	/* Always try to get the msg here.  */
+    command = STRnew();
 
     while (status!=RMS$_NMF && status!=RMS$_FNF) {
 	if ((( status = SYS$SEARCH(&wild_fab)) &1) != 1)
@@ -441,17 +444,20 @@ setlocale(char *x, char *y)
 	result[wild_nam.nam$b_rsl] = '\0';
 	if ((nl_catd)1 != catopen(result,0))
 	    continue;
-	strcpy(command,Gtxt("",232));
-	if (strlen(command)) {			/* An available language */
+	STRset(command, Gtxt("",232));
+	if (STRlen(command) > 1) { /* An available language */
 	    if (setlocale_LangDir == NULL) {
 		setlocale_LangDir = GDnew(32);  /* 1st language */
 		GDsetTitle(setlocale_LangDir,"");
 	    }
 	    tmpgs = GSnew();			/* Store language menu item */
-	    GSsetTitle(tmpgs, command);
-	    strcpy(command+1,result);
-	    GSsetType(tmpgs, command[0] = A_LANGUAGE);
-	    GSsetPath(tmpgs, command);
+	    GSsetTitle(tmpgs, STRget(command));
+	    gtype[0] = A_LANGUAGE;
+	    gtype[1] = '\0';
+	    STRset(command, gtype);
+	    STRcat(command, result);
+	    GSsetType(tmpgs, A_LANGUAGE);
+	    GSsetPath(tmpgs, STRget(command));
 	    GSsetHost(tmpgs,"0.0.0.0");
 	    GSsetPort(tmpgs,GTXT_facility);
 	    GDaddGS(setlocale_LangDir, tmpgs);
@@ -461,6 +467,7 @@ setlocale(char *x, char *y)
 	    }
 	}
     }
+    STRdestroy(command);
     Gcatd = (nl_catd) -1; /* By default, never bother trying a message file */
     if (setlocale_LangDir) {	
 			  /* We have one or more available languages */
@@ -480,8 +487,7 @@ setlocale(char *x, char *y)
 }
 
 void
-Gtxtlocale(a,b)
-  char *a, *b;
+Gtxtlocale(char *a, char *b)
 {
      setlocale(a,b);
 }

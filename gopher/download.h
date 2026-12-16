@@ -3,11 +3,12 @@
  * Simple prototypes for functions in download.c
  */
 
+#ifndef DOWNLOAD_H
 #define DOWNLOAD_H 1
 
-#ifndef OURUTILS_H
-#  include "ourutils.h"
-#endif /* OURUTILS_H */
+#include "ourutils.h"
 
 void Download_file(GopherObj *gs);
 void BuiltinDownload(char *dirname);
+
+#endif /* DOWNLOAD_H */

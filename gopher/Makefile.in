@@ -128,9 +128,10 @@ VPATH = @srcdir@
 
 OBJS	= manager.o gopher.o globals.o ourutils.o cso.o \
 	subprocs.o html2.o CURcurses.o gopherrc.o \
-        download.o pager.o form.o upload.o
+        download.o pager.o upload.o
 
-CCFLAGS	= $(OPT) $(DEBUGGING) -I.. -I$(top_srcdir) -I$(top_srcdir)/object \
+CCFLAGS	= $(OPT) $(DEBUGGING) \
+	$(INCFLAG).. $(INCFLAG)$(top_srcdir) $(INCFLAG)$(top_srcdir)/object \
 	  $(INTLOPTS) $(CLIENTOPTS)  -DGOPHERLIB=\"$(CLIENTLIB)\" \
 	 -DGOPHERHELP=\"$(CLIENTLIB)/gopher.hlp\" \
 	 -DGLOBALRC=\"$(CLIENTLIB)/gopher.rc\" \
@@ -149,17 +150,16 @@ globals.o : $(srcdir)/globals.h $(srcdir)/version.h
 	(cd ..; $(MAKE) $(MFLAGS) objects)
 
 $(TARGET) : $(OBJS) ../object/libgopher.a
-	$(CC) $(LDFLAGS) -o $@ $(OBJS)  ../object/libgopher.a @CLIENTLIBS@ @REGEXLIBS@ @LIBS@
+	$(CC) $(LDFLAGS) -o $@ $(OBJS)  ../object/libgopher.a @CLIENTLIBS@ @LIBS@
 
 install : all
-	-mv $(CLIENTDIR)/$(TARGET) $(CLIENTDIR)/$(TARGET).old
-	-mkdir $(CLIENTDIR)
-	-mkdir $(CLIENTLIB)
-	@INSTALL@ $(TARGET) $(CLIENTDIR)
-	@INSTALL@ -d $(CLIENTLIB)
-	@INSTALL@ gopher.rc $(CLIENTLIB)
-	@INSTALL@ gopherremote.rc $(CLIENTLIB)
-	@INSTALL@ gopher.hlp $(CLIENTLIB)
+	-mv $(DESTDIR)$(CLIENTDIR)/$(TARGET) $(DESTDIR)$(CLIENTDIR)/$(TARGET).old
+	@INSTALL@ -d -m 0755 $(DESTDIR)$(CLIENTDIR)
+	@INSTALL@ $(TARGET) $(DESTDIR)$(CLIENTDIR)
+	@INSTALL@ -d -m 0755 $(DESTDIR)$(CLIENTLIB)
+	@INSTALL@ -m 0644 gopher.rc $(DESTDIR)$(CLIENTLIB)
+	@INSTALL@ -m 0644 gopherremote.rc $(DESTDIR)$(CLIENTLIB)
+	@INSTALL@ -m 0644 gopher.hlp $(DESTDIR)$(CLIENTLIB)
 
 clean:
 	-rm -f $(TARGET) $(OBJS) *.out *~ core

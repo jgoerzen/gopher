@@ -3,6 +3,9 @@
  * Simple prototypes for the functions in upload.c
  */
 
+#ifndef UPLOAD_H
 #define UPLOAD_H 1
 
 void BuiltinUploadfile(void);
+
+#endif /* UPLOAD_H */

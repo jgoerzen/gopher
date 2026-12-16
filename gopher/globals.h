@@ -142,22 +142,19 @@ EXTERN BOOLEAN	 NoShellMode INIT(FALSE);
 EXTERN BOOLEAN   RemoteUser INIT(FALSE);
 
 EXTERN GopherDirObj *CurrentDir INIT(NULL);
-EXTERN GopherDirObj *OldDirs[30];  /** Should be a stack... **/
+EXTERN GopherDirObj **OldDirs INIT(NULL);  /* Entries 0 to iLevel-1 */
 
 EXTERN GopherDirObj *BookmarkDir INIT(NULL);
 
 EXTERN char      USERCAP[WHOLELINE];    /* The validated user capability */
-EXTERN int       SOUNDCHILD INIT(0);     /* The pid of the sound player child. */
 EXTERN CursesObj *CursesScreen;
-
-EXTERN char *Gopenfile INIT(NULL);
 
 #if defined(VMS) && defined(A_LANGUAGE)
 EXTERN        GopherDirObj    *setlocale_LangDir INIT(NULL);
 #endif
 
 #ifndef VMS
-extern int errno;
+#include <errno.h>
 #endif
 
 /*** Externals ***/
@@ -169,29 +166,18 @@ extern char **environ;                  /* User environment array */
 /*** VMS needs special interrupt and subprocess handling ***/
 
 #ifdef VMS
-void (*VMSsignal(/* int, void (*) () */)) (int);
+void (*VMSsignal(int sig, void (*func)(int))) (int);
 #define signal(a,b) VMSsignal(a,b)
 EXTERN boolean HadVMSInt INIT(FALSE);
-int DCLsystem(/* char* */);
+int DCLsystem(char *command);
 #define system(a) DCLsystem(a)
 #endif
 
 /*** Prototypes and forward declarations ***/
 
-/*** Ourutils.c ***/
-void display_file(/* char *Filename */);
-void ZapCRLF(char *);
-int  outchar(int c);        
-void CursesErrorMsg(char *Message);
-void GetOneOption(/* char*, char* */);
-
 int  process_request(GopherObj *ZeGopher);
 int  Load_Dir(GopherObj *ZeGopher);
 int  Load_Index(GopherObj *ZeGopher);
 int  Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr);
-void GetOneOption(/* */);
 void check_sock(int sockfd, char *host, int port);
-char *Choose_View(GopherObj *gs);
-char **AskBlock(GopherObj *gs);
-void CleanupandExit(int exitval);
 

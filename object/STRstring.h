@@ -70,12 +70,15 @@
 
 
 /* Define __USE_GNU for string.h so strcasestr gets included. 
-   (also _GNU_SOURCE for other systems) */
+   (also _GNU_SOURCE for other systems)
+
+   Don't undefine _GNU_SOURCE afterwards, see String.h. */
 #define __USE_GNU
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <string.h>
 #undef __USE_GNU
-#undef _GNU_SOURCE
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
@@ -95,21 +98,31 @@ typedef struct string_struct String;
 /** VMS doesn't like multiple case blech! **/
 #ifdef VMS
 # define STRcpy GSTRcpy
-# define STRcmp GSTRcmp
 # define STRcat GSTRcat
 #endif
 
 
+/* STRalloc(), STRdupl(), and the String functions that allocate end the
+   program if there is no memory (or if size > INT_MAX in STRalloc()), after
+   calling STRnomem if it's set. */
+extern void (*STRnomem)(void);
+
+void   *STRalloc(void *old, size_t size);
+char   *STRdupl(const char *text);
+
 String *STRnew(void);
 String *STRcpy(String*, String*);
+void *STRnewDA(void);
+void  STRinitDA(void *elem);
+void  STRdestroyDA(void *elem);
+void  STRcpyDA(void *dest, void *orig);
 void    STRinit(String*);
-void    STRset(String*, char*);
+void    STRset(String*, const char*);
 void    STRdestroy(String*);
 #define STRget(s)  ((char *)(((s)->len<0) ? NULL : (s)->data))
 #define STRlen(s)  (((s)->len > 0) ? (s)->len : 0)
 #define STRsize(s) ((s)->len)
-String* STRcat(String *, char*);
-int     STRcmp(String *, String*);
+String* STRcat(String *, const char*);
 
 
 

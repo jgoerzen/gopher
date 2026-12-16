@@ -67,7 +67,8 @@ include ../Makefile.config
 
 OBJS	= gophfilt.o
 
-CCFLAGS	= $(OPT) $(INTLOPTS) -I.. -I$(top_srcdir) -I$(top_srcdir)/object
+CCFLAGS	= $(OPT) $(INTLOPTS) \
+	$(INCFLAG).. $(INCFLAG)$(top_srcdir) $(INCFLAG)$(top_srcdir)/object
 
 TARGET	= gophfilt
 
@@ -80,11 +81,12 @@ all:	$(TARGET)
 	(cd ..; $(MAKE) $(MFLAGS) objects)
 
 $(TARGET) : $(OBJS) ../object/libgopher.a
-	$(CC) $(LDFLAGS) -o $@ $(OBJS) ../object/libgopher.a @REGEXLIBS@ @LIBS@ 
+	$(CC) $(LDFLAGS) -o $@ $(OBJS) ../object/libgopher.a @LIBS@ 
 
 install : all
-	-mv $(CLIENTDIR)/$(TARGET) $(CLIENTDIR)/$(TARGET).old
-	@INSTALL@ $(TARGET) $(CLIENTDIR)
+	-mv $(DESTDIR)$(CLIENTDIR)/$(TARGET) $(DESTDIR)$(CLIENTDIR)/$(TARGET).old
+	@INSTALL@ -d -m 0755 $(DESTDIR)$(CLIENTDIR)
+	@INSTALL@ $(TARGET) $(DESTDIR)$(CLIENTDIR)
 
 clean:
 	-rm -f $(TARGET) $(OBJS) *.out *~ core

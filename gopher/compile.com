@@ -126,7 +126,6 @@ $ cc ourutils.c
 $ cc subprocs.c
 $ cc download.c
 $ cc pager.c
-$ cc form.c
 $ cc upload.c
 $!
 $ vg1 = 'f$verify(0)'

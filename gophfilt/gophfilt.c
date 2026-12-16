@@ -11,24 +11,22 @@
 #include <stdio.h>
 #include "Stdlib.h"
 #include <signal.h>
+#include <unistd.h>
 #include "conf.h"
 #include "string.h"
 #include "GSgopherobj.h"
 
-GopherObj *Oneshot;
+static GopherObj *Oneshot;
 
-int DEBUG = 0;
+/* Set by timeout() if no data arrives within the time given with -T */
+static volatile sig_atomic_t TimedOut = 0;
 
-SIGRETTYPE timeout();
+void timeout(int sig);
 
-/*** for getopt processing ***/
-extern char *optarg;
-extern int optind;
 
 #ifdef VMS
 int
-DCLsystem(command)
-char *command;
+DCLsystem(char *command)
 {
     if(command && strcmp(command, ""))
         fprintf(stdout, "Cannot execute: %s\n", command);
@@ -39,20 +37,19 @@ char *command;
 #endif /* VMS */
 
 int
-main(argc, argv)
-  int argc;
-  char *argv[];
+main(int argc, char *argv[])
 {
 
   int manual = 0;
   int path = 0;
   int type = 0;
   unsigned timer = 10;
-  char *host = CLIENT1_HOST;
+  const char *host = CLIENT1_HOST;
   int port = CLIENT1_PORT;
-  char *item = "";
+  const char *item = "";
   int c, x = 0;
   int numread, sockfd;
+  boolean eol, bol, failed;
   char buf[1024];
 
   /* Allocate the Gopher object structure */
@@ -184,16 +181,26 @@ main(argc, argv)
 
      /** Send out the request **/
 
-     writestring(sockfd, GSgetPath(Oneshot));
-     if (strlen(item)) {
-       writestring(sockfd, "\t");
-       writestring(sockfd, item);
-     }
-     writestring(sockfd, "\r\n");
+     /* Send a plain Gopher request, even for a Gopher+ item */
+     GSsetGplus(Oneshot, FALSE);
+     GStransmit(Oneshot, sockfd, (*item != '\0') ? item : NULL, NULL, NULL);
 
      /* Set an alarm in case we get nothing */
 
+#ifdef VMS
      (void)signal(SIGALRM, timeout);
+#else
+     {
+	  /* No SA_RESTART, so that SIGALRM makes a blocked read() fail */
+	  struct sigaction sa;
+
+	  memset(&sa, 0, sizeof(sa));
+	  sa.sa_handler = timeout;
+	  sigemptyset(&sa.sa_mask);
+	  sa.sa_flags = 0;
+	  (void)sigaction(SIGALRM, &sa, NULL);
+     }
+#endif
      (void)alarm(timer);
 	  
      switch (GSgetType(Oneshot)) {
@@ -203,15 +210,23 @@ main(argc, argv)
      case A_MACHEX:		/* results of a search */
      case A_INDEX:
 	  /* Text ends with a lonesome '.' on a line */
-	  while (readline(sockfd, buf, sizeof(buf)) > 0) {
+	  bol = TRUE;
+	  /* The timeout is only for reading, so stop the alarm to write */
+	  while (!TimedOut && !ferror(stdout) &&
+		 readtext(sockfd, buf, sizeof(buf), &eol) > 0) {
 	       (void)alarm((unsigned)0);
-	       (void)alarm(timer);
-	       ZapCRLF(buf);
-	       if (*buf == '.' && *(buf+1) == '\0')
+	       if (bol && *buf == '.' && *(buf+1) == '\0')
 		    break;
 	       fputs(buf, stdout);
-	       putc('\n', stdout);
+	       if (eol)
+		    putc('\n', stdout);
+	       bol = eol;
+	       if (!TimedOut)
+		    (void)alarm(timer);
 	  }
+	  (void)alarm((unsigned)0);
+	  if (!bol)
+	       putc('\n', stdout);
 
 	  break;
 	  
@@ -221,38 +236,48 @@ main(argc, argv)
      case A_UNIXBIN:
      case A_PCBIN:
 	  /* Binary stuff we just read til it's gone */
-	  while ((numread = readn(sockfd, buf, sizeof buf)) > 0) {
+	  while (!TimedOut && !ferror(stdout) &&
+		 (numread = readn(sockfd, buf, sizeof buf)) > 0) {
 	       (void)alarm((unsigned)0);
-	       (void)alarm(timer);
-	       if (fwrite(buf, numread, 1, stdout) == 0) {
-		    close(sockfd);
-#ifdef VMS
-		    fprintf(stderr, "Error encountered writing to stdout.\n");
-#else
-		    return(-6);
-#endif
-	       }
+	       fwrite(buf, (size_t) numread, 1, stdout);
+	       if (!TimedOut)
+		    (void)alarm(timer);
 	  }
 	  break;
      }
 
      close(sockfd);
      (void)alarm((unsigned)0);
+
+     /* Some errors only show up when the rest of the buffer is written */
+     failed = ferror(stdout) != 0;
+     if (fclose(stdout) != 0)
+	  failed = TRUE;
+     if (failed) {
+#ifdef VMS
+	  fprintf(stderr, "Error encountered writing to stdout.\n");
+	  exit(0);
+#else
+	  return(-6);
+#endif
+     }
 #ifdef VMS
      exit(1);
 #else
-     return(0);
+     return(TimedOut ? -7 : 0);
 #endif
 }
 /*SUBTTL timeout() - Alarm expired while awaiting data */
 /*
+ * The SIGALRM handler.  This makes a blocked read() fail, and main() writes
+ * whatever arrived and returns -7 (on VMS, it exits here).
  */
-SIGRETTYPE timeout()
+void timeout(int sig)
 {
 #ifdef VMS
   fprintf(stdout, "Timeout occurred while waiting for more data.\n");
   exit(0);
 #else
-  exit(-7);
+  TimedOut = 1;
 #endif
 }

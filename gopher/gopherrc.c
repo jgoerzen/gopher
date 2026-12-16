@@ -190,6 +190,7 @@
 #include "CURcurses.h"
 #include "conf.h"
 #include "globals.h"
+#include "ourutils.h"
 #include "Malloc.h"
 #include "patchlevel.h"
 #include "compatible.h"
@@ -217,7 +218,7 @@
 #endif
 
 #ifdef mips
-char *getenv();
+char *getenv(const char *);
 #endif
 
 
@@ -231,7 +232,7 @@ RCMnew(void)
 {
      RCMapObj *rcm;
 
-     rcm = (RCMapObj*) malloc(sizeof(RCMapObj));
+     rcm = (RCMapObj*) STRalloc(NULL, sizeof(RCMapObj));
      
      rcm->view = STRnew();
      rcm->displaycmd = STRnew();
@@ -266,105 +267,122 @@ RCMcpy(RCMapObj *dest, RCMapObj *orig)
      STRcpy(dest->printcmd, orig->printcmd);
 }
 
-
-
-/* 
- * Substitue filename for %s in zeline and return the command in "line",
- * 
+/*
+ * Callbacks for DAarray that call the function of the same name without "DA"
  */
 
-static void
-RCMsubst_percent_s(RCMapObj *rcm, char *filename, char *line, char *zeline)
+void *
+RCMnewDA(void)
 {
-     
-     while (1) {
-	  if (*zeline=='\0') {
-	       *line = '\0';
-	       return;
-	  }
-	  
-	  else if (*zeline == '%') {
-	       if (*(zeline+1) == 's') {
-		    strcpy(line, filename);
-		    line += strlen(filename);
-		    zeline+=2;
-	       } else {
-		    *line = *zeline;
-		    line++;
-		    zeline++;
-	       }
-	  }
-	  else {
-	       *line = *zeline;
-	       line++;
-	       zeline++;
-	  }
-     }
+     return((void *) RCMnew());
+}
 
+void
+RCMdestroyDA(void *elem)
+{
+     RCMdestroy((RCMapObj *) elem);
+}
+
+void
+RCMcpyDA(void *dest, void *orig)
+{
+     (void) RCMcpy((RCMapObj *) dest, (RCMapObj *) orig);
 }
 
 
 
-/* 
+/*
+ * Substitue filename for %s in zeline and return the command in "line", which
+ * is a buffer of size bytes.  zeline can be NULL.
+ *
+ * Returns FALSE and empties line if the result doesn't fit.
+ */
+
+static boolean
+RCMsubst_percent_s(const char *filename, char *line, size_t size,
+		   const char *zeline)
+{
+     char   *start = line;
+     const char *piece;
+     size_t len;
+
+     if (zeline == NULL)
+	  zeline = "";
+
+     while (*zeline != '\0') {
+	  if (*zeline == '%' && *(zeline+1) == 's') {
+	       piece = filename;
+	       len = strlen(filename);
+	       zeline += 2;
+	  } else {
+	       piece = zeline;
+	       len = 1;
+	       zeline++;
+	  }
+
+	  /** Leave room for the terminator **/
+	  if (len >= size) {
+	       *start = '\0';
+	       return(FALSE);
+	  }
+	  memcpy(line, piece, len);
+	  line += len;
+	  size -= len;
+     }
+
+     *line = '\0';
+     return(TRUE);
+}
+
+
+
+/*
  * Construct a command line for displaying.
  */
 
 
-void
-RCMdisplayCommand(RCMapObj *rcm, char *filename, char *line)
+boolean
+RCMdisplayCommand(RCMapObj *rcm, const char *filename, char *line, size_t size)
 {
-     char *zeline;
-
-     zeline  = RCMgetDisplaycmd(rcm);
-     RCMsubst_percent_s(rcm, filename, line, zeline);
+     return(RCMsubst_percent_s(filename, line, size, RCMgetDisplaycmd(rcm)));
 }
 
 
 
 
-/* 
+/*
  * Construct a command line for printing.
  */
 
 
-void
-RCMprintCommand(RCMapObj *rcm, char *filename, char *line)
+boolean
+RCMprintCommand(RCMapObj *rcm, const char *filename, char *line, size_t size)
 {
-     char *zeline;
-
-     zeline  = RCMgetPrintcmd(rcm);
-     RCMsubst_percent_s(rcm, filename, line, zeline);
+     return(RCMsubst_percent_s(filename, line, size, RCMgetPrintcmd(rcm)));
 }
 
-     
+
 
 /*
  * Find the item that contains "view"
  */
 
 int
-RCMAviewSearch(RCMAarray *rcma, char *view)
+RCMAviewSearch(RCMAarray *rcma, const char *view)
 {
      int i;
      RCMapObj *temp;
-     char viewstowage[64];
-     char *tempview, *cp;
-
-     tempview = view;
-
-     if ((cp = strchr(view, ' ')) != NULL) {
-	  strcpy(viewstowage, view);
-	  viewstowage[cp - view] = '\0';
-	  tempview = viewstowage;
-     }
-
+     char *name;
+     size_t len = strcspn(view, " ");	/* Ignore the language */
 
      /*** Linear search.  Ick. ***/
      
      for (i=0; i< RCMAgetNumEntries(rcma); i++) {
 	  temp = RCMAgetEntry(rcma,i);
 	  
-	  if (strcasecmp(tempview, RCMgetView(temp))==0)
+	  name = RCMgetView(temp);
+	  if (name != NULL && strncasecmp(view, name, len)==0 &&
+	      strlen(name) == len)
 	       return(i);
      }
      return(-1);
@@ -417,6 +435,24 @@ RCMAfromLine(RCMAarray *rcma, char *line)
 
 
 /*
+ * Set the display and print commands for a view.  Returns FALSE and changes
+ * nothing if they don't fit in a line of gopherrc.
+ */
+
+boolean
+RCMAsetCommands(RCMAarray *rcma, const char *view, const char *display,
+		const char *print)
+{
+     char line[RCLINESIZE - sizeof("map: ")];
+
+     if (!BUFprintf(line, sizeof(line), "%s,%s,%s", view, display, print))
+	  return(FALSE);
+
+     return(RCMAfromLine(rcma, line));
+}
+
+
+/*
  * Writes out the .gopherrc file.
  */
 
@@ -425,16 +461,40 @@ RCMAtoFile(RCMAarray *rcma, FileIO *fio)
 {
      int i;
      RCMapObj *rcm;
-     char tmpstr[512];
+     char tmpstr[RCLINESIZE + 1];
 
      for (i = 0 ; i<RCMAgetNumEntries(rcma); i++) {
 	  rcm = RCMAgetEntry(rcma, i);
-	  sprintf(tmpstr, "map: %s,%s,%s\n", RCMgetView(rcm),
-		  RCMgetDisplaycmd(rcm), RCMgetPrintcmd(rcm));
-	  FIOwritestring(fio, tmpstr);
+	  if (BUFprintf(tmpstr, sizeof(tmpstr), "map: %s,%s,%s\n",
+			RCMgetView(rcm), RCMgetDisplaycmd(rcm),
+			RCMgetPrintcmd(rcm)))
+	       FIOwritestring(fio, tmpstr);
      }
 
 }
+
+#ifndef VMS
+/*
+ * Make the path of a file in the home directory.  The caller frees it.
+ * Returns NULL if HOME isn't set.
+ */
+
+static char *
+RChomefile(const char *name)
+{
+     char   *home = getenv("HOME");
+     char   *path;
+     size_t size;
+
+     if (home == NULL)
+	  return(NULL);
+
+     size = strlen(home) + strlen(name) + 2;
+     path = STRalloc(NULL, size);
+     (void) BUFprintf(path, size, "%s/%s", home, name);
+     return(path);
+}
+#endif
 
 /**********************************************************
 *  Generic RC stuff follows
@@ -451,7 +511,7 @@ RCnew(void)
 {
      RCobj *rc;
 
-     rc = (RCobj *) (malloc(sizeof(RCobj)));
+     rc = (RCobj *) (STRalloc(NULL, sizeof(RCobj)));
      
      rc->commands  = RCMAnew();
      rc->Bookmarks = NULL;
@@ -476,34 +536,26 @@ RCnew(void)
 static FileIO *
 rcopen(int flags)
 {
-     char    rcfilename[MAXPATHLEN];
-     FileIO *fio;
 #ifndef VMS
-     char *home;
-     
-     home = getenv("HOME");
-     if (home == NULL)
+     char   *rcfilename = RChomefile(".gopherrc");
+     FileIO *fio;
+
+     if (rcfilename == NULL)
 	  return(NULL);
 
-     /** First, let's find out if there is a bookmark file **/
-
-     strcpy(rcfilename,home);   /* Home directory */
-     strcat(rcfilename,"/.gopherrc");
-
-#else
-     strcpy(rcfilename,"sys$login:gopherrc");
-#endif  /* VMS */
-
      fio = FIOopenUFS(rcfilename, flags, 0644);
-
+     free(rcfilename);
      return(fio);
+#else
+     return(FIOopenUFS("sys$login:gopherrc", flags, 0644));
+#endif  /* VMS */
 }     
 
 
 void
 RCfromFile(RCobj *rc, FileIO *rcfio)
 {
-     char inputline[512];
+     char inputline[RCLINESIZE];
 
      while (FIOreadline(rcfio, inputline, sizeof(inputline))) {
 
@@ -516,13 +568,13 @@ RCfromFile(RCobj *rc, FileIO *rcfio)
 	       if (RCgetBookmarkDir(rc) == NULL)
 		    RCinitBookmarkDir(rc, 32);
 	       
-	       GDfromLink(RCgetBookmarkDir(rc), rcfio, "localhost", 70, "","localhost");
+	       GDfromLink(RCgetBookmarkDir(rc), rcfio, "localhost", 70);
 	       
 	       GDsetTitle(RCgetBookmarkDir(rc), Gtxt("Bookmarks",67));
 	  } else if (strncasecmp(inputline, "home:",5)==0) {
 	       if (RCgetHome(rc) == NULL) {
 		    RCsetHome(rc, GSnew());
-		    GSfromLink(RCgetHome(rc), rcfio, "localhost", 70, "","localhost");
+		    GSfromLink(RCgetHome(rc), rcfio, "localhost", 70);
 	       }
 	  } else if (strncasecmp(inputline, "searchbolding: ",15)==0) {
 	       if (strcasecmp(inputline+15, "yes")==0)
@@ -545,110 +597,124 @@ RCfromFile(RCobj *rc, FileIO *rcfio)
 		    printf(Gtxt("Warning, bad line in gopherrc: %s\n",215), inputline);
 		    sleep(2);
 	       }
-	  } else
-	       ;
+	  }
 
      }
-     ;
 }
 
 
 /*
- *  Permit key environement logicals on VMS:
- *	Printer and pager for text files.
- *	Telnet and tn3270 commands.
- *	External HTML browser.
- *  Set up other views appropriately for VMS via
- *   gopher.rc or gopherremote.rc (defined in conf.h),
- *   and via the User's gopherrc.
+ * Set the print command of a view, or the display command if print is FALSE,
+ * from the value of an environment variable.  If addfile is TRUE, " %s" is
+ * added to a command that isn't "builtin" and doesn't have a %s.
+ *
+ * A NULL or empty value is ignored.  Returns FALSE and changes nothing if the
+ * command can't go in a "map:" line of gopherrc.
+ */
+
+static boolean
+RCsetprogram(RCobj *rc, const char *view, const char *value, boolean print,
+	     boolean addfile)
+{
+     char       command[RCLINESIZE];
+     const char *other = NULL;
+     RCMapObj   *rcm;
+     int        num;
+
+     if (value == NULL || *value == '\0')
+	  return(TRUE);
+
+     /* A comma would end the display command, and a newline the line. */
+     if (strpbrk(value, print ? "\r\n" : ",\r\n") != NULL)
+	  return(FALSE);
+
+     if (strncasecmp(value, "builtin", 7) == 0 || strstr(value, "%s") != NULL)
+	  addfile = FALSE;
+     if (!BUFprintf(command, sizeof(command), "%s%s", value,
+		    addfile ? " %s" : ""))
+	  return(FALSE);
+
+     num = RCMAviewSearch(rc->commands, view);
+     if (num >= 0) {
+	  rcm = RCMAgetEntry(rc->commands, num);
+	  other = print ? RCMgetDisplaycmd(rcm) : RCMgetPrintcmd(rcm);
+     }
+     if (other == NULL)
+	  other = "";
+
+     return(RCMAsetCommands(rc->commands, view, print ? other : command,
+			    print ? command : other));
+}
+
+/*
+ * Permit key environment variables:
+ * 	GOPHER_PRINTER	Print command for text files.
+ * 	GOPHER_TELNET	Telnet command.
+ * 	GOPHER_TN3270	tn3270 command.
+ * 	GOPHER_HTML	External HTML browser.
+ *
+ * On VMS these are environment logicals, and PAGER is the pager for text
+ * files.
+ *
+ * On Unix this does nothing with -s or -S, since those restrict the commands
+ * that a user can run.
  */
 
 void
 RCfromENV(RCobj *rc)
 {
-     char tmpstr[512], Printer[128], PrinterP[128], Pager[128], PagerP[128];
-     boolean PrinterFlag = FALSE;
+     static const struct {
+	  const char *variable;
+	  const char *view;
+	  boolean    print;
+	  boolean    addfile;
+     } programs[] = {
+	  {"GOPHER_PRINTER", "Text", TRUE, TRUE},
+	  {"GOPHER_PRINTER", "Text/plain", TRUE, TRUE},
+#ifdef VMS
+	  {"PAGER", "Text", FALSE, TRUE},
+	  {"PAGER", "Text/plain", FALSE, TRUE},
+#endif
+	  {"GOPHER_TELNET", "Terminal/telnet", FALSE, TRUE},
+	  {"GOPHER_TN3270", "Terminal/tn3270", FALSE, TRUE},
+	  {"GOPHER_HTML", "text/html", FALSE, FALSE}
+     };
+     size_t     i;
+     const char *warned = NULL;
+     boolean    failed = FALSE;
 
-     if (getenv("GOPHER_PRINTER") != NULL) {
-     	   PrinterFlag = TRUE;
-           strcpy(Printer, getenv("GOPHER_PRINTER"));
-	   strcpy(PrinterP, Printer);
-     }
-     else {
-	  if(RCprintCommand(GlobalRC,"Text","",Printer)) {
-	       if (Printer[strlen(Printer)-1] == ' ')
-	            Printer[strlen(Printer)-1] = '\0';
+#ifndef VMS
+     if (SecureMode || NoShellMode)
+	  return;
+#endif
+
+     for (i = 0; i < sizeof(programs) / sizeof(programs[0]); i++)
+	  if (!RCsetprogram(rc, programs[i].view,
+			    getenv(programs[i].variable), programs[i].print,
+			    programs[i].addfile)) {
+	       if (warned == NULL ||
+		   strcmp(warned, programs[i].variable) != 0) {
+		    printf("Warning, the value of %s is not a valid command\n",
+			   programs[i].variable);
+		    warned = programs[i].variable;
+	       }
+	       failed = TRUE;
 	  }
-	  else
-	       strcpy(Printer, PRINTER_COMMAND);
 
-	  if(RCprintCommand(GlobalRC,"Text/plain","",PrinterP)) {
-	       if (PrinterP[strlen(PrinterP)-1] == ' ')
-	            PrinterP[strlen(PrinterP)-1] = '\0';
-	  }
-	  else
-	       strcpy(PrinterP, PRINTER_COMMAND);
-     }
-
-     if (getenv("PAGER") != NULL) {
-          sprintf(tmpstr, "Text,%s %%s,%s %%s", getenv("PAGER"),Printer);
-          RCMAfromLine(rc->commands, tmpstr);
-
-          sprintf(tmpstr, "Text/plain,%s %%s,%s %%s", getenv("PAGER"),PrinterP);
-          RCMAfromLine(rc->commands, tmpstr);
-     }
-     else if (PrinterFlag) {
-	  if (RCdisplayCommand(GlobalRC,"Text","",Pager)) {
-	       if (Pager[strlen(Pager)-1] == ' ')
-	             Pager[strlen(Pager)-1] = '\0';
-	  }
-	  else
-	       strcpy(Pager, PAGER_COMMAND);
-
-	  if (strncasecmp(Pager, "builtin", 7) == 0)
-               sprintf(tmpstr, "Text,%s,%s %%s", Pager, Printer);
-	  else
-               sprintf(tmpstr, "Text,%s %%s,%s %%s", Pager, Printer);
-          RCMAfromLine(rc->commands, tmpstr);
-
-	  if(RCdisplayCommand(GlobalRC,"Text/plain","",PagerP)) {
-	       if (PagerP[strlen(PagerP)-1] == ' ')
-	             PagerP[strlen(PagerP)-1] = '\0';
-	  }
-	  else
-	       strcpy(PagerP, PAGER_COMMAND);
-
-	  if (strncasecmp(PagerP, "builtin", 7) == 0)
-               sprintf(tmpstr, "Text/plain,%s,%s %%s", PagerP, PrinterP);
-	  else
-               sprintf(tmpstr, "Text/plain,%s %%s,%s %%s", PagerP, PrinterP);
-          RCMAfromLine(rc->commands, tmpstr);
-     }
-
-     if (getenv("GOPHER_TELNET") != NULL) {
-          sprintf(tmpstr, "Terminal/telnet,%s %%s,", getenv("GOPHER_TELNET"));
-          RCMAfromLine(rc->commands, tmpstr);
-     }
-
-     if (getenv("GOPHER_TN3270") != NULL) {
-          sprintf(tmpstr, "Terminal/tn3270,%s %%s,", getenv("GOPHER_TN3270"));
-          RCMAfromLine(rc->commands, tmpstr);
-     }
-
-     if (getenv("GOPHER_HTML") != NULL) {
-          sprintf(tmpstr, "text/html,%s,", getenv("GOPHER_HTML"));
-          RCMAfromLine(rc->commands, tmpstr);
+     if (failed) {
+	  fflush(stdout);
+	  sleep(2);
      }
 }
 
 
 /*
- * Process the User's .gopherrc file and read it into rc
- * Then call RCfromENV() for VMS
+ * Process the User's .gopherrc file and read it into rc, or create it and
+ * show a notice if there isn't one.
  */
 
-void
-RCfromUser(RCobj *rc)
+static void
+RCfromUserFile(RCobj *rc)
 {
      FileIO *rcfile;
 #ifndef VMS
@@ -666,28 +732,43 @@ RCfromUser(RCobj *rc)
 				about a file they cant get at! */
 	       rcfile = rcopen(O_CREAT);
 	       FIOclose(rcfile);
-	       printf(Gtxt("Welcome to the wonderful world of Gopher!\n\n",1));
-	       printf(Gtxt("Gopher has limitations on its use and comes without\n",2));
-	       printf(Gtxt("a warranty.  Please refer to the file 'Copyright' included\n",3));
-	       printf(Gtxt("in the distribution.\n\n",4));
+	       fputs(Gtxt("Welcome to the wonderful world of Gopher!\n\n",1),
+		     stdout);
+	       fputs(Gtxt("Gopher has limitations on its use and "
+			  "comes without\n",2), stdout);
+	       fputs(Gtxt("a warranty.  Please refer to the file "
+			  "'Copyright' included\n",3), stdout);
+	       fputs(Gtxt("in the distribution.\n\n",4), stdout);
 	       printf(Gtxt("Internet Gopher Information Client %s.%s patch%d (%s)\n",6),
 		      GOPHER_MAJOR_VERSION, GOPHER_MINOR_VERSION, PATCHLEVEL,
 		      GOPHER_NICKNAME);
-	       printf(Gtxt("Copyright (C) 1991-2000 by the Regents of the University of Minnesota\nCopyright (C) 2000-2005 John Goerzen and the gopher developers\n\n",5));
-	       printf(Gtxt("Press RETURN to continue\n",7));
+	       fputs(Gtxt("Copyright (C) 1991-2000 by the Regents of the "
+			  "University of Minnesota\n"
+			  "Copyright (C) 2000-2005 John Goerzen and the "
+			  "gopher developers\n\n",5), stdout);
+	       fputs(Gtxt("Press RETURN to continue\n",7), stdout);
 	       while ('\n' != getchar())
 		    ;
 	  } /*NoShellMode*/
 	  return;    /*** No such file ***/
      }
      else {
-	  RCfromFile(GlobalRC, rcfile);
+	  RCfromFile(rc, rcfile);
      }
      FIOclose(rcfile);
+}
 
-#ifdef VMS
+
+/*
+ * Process the User's .gopherrc file, then the environment variables, which
+ * take precedence.
+ */
+
+void
+RCfromUser(RCobj *rc)
+{
+     RCfromUserFile(rc);
      RCfromENV(rc);
-#endif
 }
 
 
@@ -718,31 +799,31 @@ RCreadGlobalRC(RCobj *rc)
 void
 RCsetdefs(RCobj *rc)
 {
-     char    tmpstr[512];
+     char printer[RCLINESIZE];
+     char telnetcmd[RCLINESIZE];
+     char tn3270cmd[RCLINESIZE];
+     const char *image;
 
-     sprintf(tmpstr, "Text,%s,%s %%s", PAGER_COMMAND, PRINTER_COMMAND);
-     RCMAfromLine(rc->commands, tmpstr);
+     if (!BUFprintf(printer, sizeof(printer), "%s %%s", PRINTER_COMMAND) ||
+	 !BUFprintf(telnetcmd, sizeof(telnetcmd), "%s %%s", TELNET_COMMAND) ||
+	 !BUFprintf(tn3270cmd, sizeof(tn3270cmd), "%s %%s", TN3270_COMMAND)) {
+	  fprintf(stderr, "A command from conf.h is too long\n");
+	  exit(-1);
+     }
 
-     sprintf(tmpstr, "Text/plain,%s,%s %%s", PAGER_COMMAND, PRINTER_COMMAND);
-     RCMAfromLine(rc->commands, tmpstr);
+     image = strncasecmp(IMAGE_COMMAND, "- none -", 8) == 0 ? "" : printer;
 
-     sprintf(tmpstr, "Audio/basic,%s,", PLAY_COMMAND);
-     RCMAfromLine(rc->commands, tmpstr);
-
-     if (strncasecmp(IMAGE_COMMAND, "- none -", 8) == 0)
-          sprintf(tmpstr, "Image,%s,", IMAGE_COMMAND);
-     else
-          sprintf(tmpstr, "Image,%s,%s %%s", IMAGE_COMMAND, PRINTER_COMMAND);
-     RCMAfromLine(rc->commands, tmpstr);
-
-     sprintf(tmpstr, "Terminal/telnet,%s %%s,", TELNET_COMMAND);
-     RCMAfromLine(rc->commands, tmpstr);
- 
-     sprintf(tmpstr, "Terminal/tn3270,%s %%s,", TN3270_COMMAND);
-     RCMAfromLine(rc->commands, tmpstr);
-
-     sprintf(tmpstr, "text/html,%s,", HTML_COMMAND);
-     RCMAfromLine(rc->commands, tmpstr);
+     if (!RCMAsetCommands(rc->commands, "Text", PAGER_COMMAND, printer) ||
+	 !RCMAsetCommands(rc->commands, "Text/plain", PAGER_COMMAND,
+			  printer) ||
+	 !RCMAsetCommands(rc->commands, "Audio/basic", PLAY_COMMAND, "") ||
+	 !RCMAsetCommands(rc->commands, "Image", IMAGE_COMMAND, image) ||
+	 !RCMAsetCommands(rc->commands, "Terminal/telnet", telnetcmd, "") ||
+	 !RCMAsetCommands(rc->commands, "Terminal/tn3270", tn3270cmd, "") ||
+	 !RCMAsetCommands(rc->commands, "text/html", HTML_COMMAND, "")) {
+	  fprintf(stderr, "A command from conf.h is too long\n");
+	  exit(-1);
+     }
 
      RCreadGlobalRC(rc);
 }     
@@ -751,15 +832,9 @@ void
 RCtoFile(RCobj *rc)
 {
      FileIO *rcfile;
-     char   rcfilename[512];
-     char   oldrcfilename[512];
+     char   *rcfilename;
 #ifndef VMS
-     char *home;
-
-     home = getenv("HOME");
-
-     if (home == NULL)
-	  return;
+     char   *oldrcfilename;
 #endif /* not VMS */
 
      /* In NoShellMode we just stop writing of map: stuff */
@@ -769,30 +844,35 @@ RCtoFile(RCobj *rc)
      /** First, let's find out if there is a rc file **/
 
 #ifndef VMS
-     strcpy(rcfilename,home);   /* Home directory */
-     strcat(rcfilename,"/.gopherrc");
-     strcpy(oldrcfilename,home); 
-     strcat(oldrcfilename,"/.gopherrc~");
+     rcfilename    = RChomefile(".gopherrc");
+     oldrcfilename = RChomefile(".gopherrc~");
+     if (rcfilename == NULL || oldrcfilename == NULL)
+	  return;
 
      rcfile = FIOopenUFS(rcfilename, O_RDONLY, 0);
 
      if (rcfile != NULL)
 	  if (rename(rcfilename, oldrcfilename)<0) {
 	       CursesErrorMsg(Gtxt("Aborting gopher configuration save!!",216));
+	       FIOclose(rcfile);
+	       free(rcfilename);
+	       free(oldrcfilename);
 	       return;
 	  }
 
      FIOclose(rcfile);
+     free(oldrcfilename);
 
 #else
-     strcpy(rcfilename,"sys$login:gopherrc");
+     rcfilename = STRdupl("sys$login:gopherrc");
 #endif
  
      rcfile = FIOopenUFS(rcfilename, O_WRONLY|O_CREAT|O_TRUNC, 0644);
+     free(rcfilename);
 
      if (rcfile ==NULL) {
 #ifdef VMS
-          fprintf(stderr,Gtxt("Can't write gopher configuration file!!",8));
+          fputs(Gtxt("Can't write gopher configuration file!!",8), stderr);
 #else
 	  CursesErrorMsg(Gtxt("Can't write gopher configuration file!!",8));
 #endif
@@ -839,47 +919,65 @@ RCtoFile(RCobj *rc)
 
 
 /*
- * This makes a display command for the client.
- * It returns FALSE if it finds a method of displaying the item
- *
- * It returns TRUE and fills line with a command if one is found
+ * Get the display command for a view without replacing any %s.  Returns NULL
+ * if there isn't one.
  */
 
-boolean 
-RCdisplayCommand(RCobj *rc, char *view, char *filename, char *line)
+const char *
+RCgetDisplaycmd(RCobj *rc, const char *view)
 {
-     int num;  
+     int num = RCMAviewSearch(rc->commands, view);
 
-     num = RCMAviewSearch(rc->commands, view);
-
-     if (num >=0) {
-	  RCMdisplayCommand(RCMAgetEntry(rc->commands, num), filename, line);
-	  return(TRUE);
-     }
-     else
-	  return(FALSE);
+     if (num < 0)
+	  return(NULL);
+     return(RCMgetDisplaycmd(RCMAgetEntry(rc->commands, num)));
 }
+
 
 /*
  * This makes a display command for the client.
- * It returns FALSE if it finds a method of printing the item
  *
- * It returns TRUE and fills line with a command if one is found
+ * It returns TRUE and fills line with a command if one is found.  It returns
+ * FALSE and empties line if there isn't one, or if it doesn't fit.
  */
 
 boolean 
-RCprintCommand(RCobj *rc, char *view, char *filename, char *line)
+RCdisplayCommand(RCobj *rc, const char *view, const char *filename, char *line,
+		 size_t size)
 {
      int num;  
 
      num = RCMAviewSearch(rc->commands, view);
 
-     if (num >=0) {
-	  RCMprintCommand(RCMAgetEntry(rc->commands, num), filename, line);
-	  return(TRUE);
-     }
-     else
-	  return(FALSE);
+     if (num >=0)
+	  return(RCMdisplayCommand(RCMAgetEntry(rc->commands, num), filename,
+				   line, size));
+
+     *line = '\0';
+     return(FALSE);
+}
+
+/*
+ * This makes a print command for the client.
+ *
+ * It returns TRUE and fills line with a command if one is found.  It returns
+ * FALSE and empties line if there isn't one, or if it doesn't fit.
+ */
+
+boolean 
+RCprintCommand(RCobj *rc, const char *view, const char *filename, char *line,
+		 size_t size)
+{
+     int num;  
+
+     num = RCMAviewSearch(rc->commands, view);
+
+     if (num >=0)
+	  return(RCMprintCommand(RCMAgetEntry(rc->commands, num), filename,
+				   line, size));
+
+     *line = '\0';
+     return(FALSE);
 }
 
 

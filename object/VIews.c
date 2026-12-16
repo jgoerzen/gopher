@@ -75,14 +75,14 @@
 #include "BLblock.h"
 
 
-static char *ANSILangs[] = {
+static const char *const ANSILangs[] = {
      "Da_DK", "Nl_BE", "Nl_NL", "En_GB", "En_US", "Fi_FI", "Fr_BE",
      "Fr_CA", "Fr_CH", "Fr_FR", "De_CH", "De_DE", "El_GR", "Is_IS",
      "It_IT", "Jp_JP", "No_NO", "Pt_PT", "Es_ES", "Sv_SE", "Tr_TR",
      NULL
      };
 
-static char *ANSILangEn[] = {
+static const char *const ANSILangEn[] = {
      "Danish",
      "Dutch (Belgium)",
      "Dutch",
@@ -108,8 +108,8 @@ static char *ANSILangEn[] = {
      };
 
 
-char *
-VIprettyLang(VIewobj *vi, char *currentlang)
+const char *
+VIprettyLang(VIewobj *vi, const char *currentlang)
 {
      int i;
      char *cp = VIgetLang(vi);
@@ -129,11 +129,11 @@ VIprettyLang(VIewobj *vi, char *currentlang)
 
 
 VIewobj *
-VInew()
+VInew(void)
 {
      VIewobj *temp;
 
-     temp = (VIewobj *) malloc(sizeof(VIewobj));
+     temp = (VIewobj *) STRalloc(NULL, sizeof(VIewobj));
 
      temp->Type = STRnew();
      temp->Lang = STRnew();
@@ -181,41 +181,32 @@ VIcpy(VIewobj *videst, VIewobj *viorig)
      STRcpy(videst->comments, viorig->comments);
 }
 
+/*
+ * Callbacks for DAarray that call the function of the same name without "DA"
+ */
 
-/** Put a VIewobj in a line according to G+ protocol **/
+void *
+VInewDA(void)
+{
+     return((void *) VInew());
+}
 
 void
-VItoLine(VIewobj *vi, char *tmpstr)
+VIinitDA(void *elem)
 {
-     char *cp;
-     
-     tmpstr[0] = ' ';
-     tmpstr[1] = '\0';
-     
-     strcat(tmpstr, VIgetType(vi));
+     VIinit((VIewobj *) elem);
+}
 
-     cp = VIgetLang(vi);
-     if (cp != NULL && *cp != '\0') {
-	  strcat(tmpstr, " ");
-	  strcat(tmpstr, cp);
-     }
+void
+VIdestroyDA(void *elem)
+{
+     VIdestroy((VIewobj *) elem);
+}
 
-     /** Size **/
-     cp = VIgetSize(vi);
-     if (cp != NULL && *cp != '\0') {
-	  strcat(tmpstr, ": <");
-	  strcat(tmpstr, VIgetSize(vi));
-	  strcat(tmpstr, ">");
-     } else {
-	  strcat(tmpstr, ": ");
-     }
-
-     /** Comments **/
-     cp = VIgetComments(vi);
-     if (cp != NULL && *cp != '\0') {
-	  strcat(tmpstr, " ");
-	  strcat(tmpstr, cp);
-     }
+void
+VIcpyDA(void *dest, void *orig)
+{
+     (void) VIcpy((VIewobj *) dest, (VIewobj *) orig);
 }
 
 
@@ -237,7 +228,7 @@ VIfromLine(VIewobj *vi, char *line)
 	  tmpstr[i] = *cp;
      
      tmpstr[i]='\0';
-     line = cp+1;
+     line = (*cp == '\0') ? cp : cp+1;
      VIsetType(vi, tmpstr);
 
      if (*line == '\0')
@@ -249,7 +240,7 @@ VIfromLine(VIewobj *vi, char *line)
 	  for (cp = line,i=0; (*cp != ' '&&*cp!='\0'&& *cp!=':'); cp++,i++)
 	       tmpstr[i] = *cp;
 	  tmpstr[i]='\0';
-	  line = cp+1;
+	  line = (*cp == '\0') ? cp : cp+1;
 	  VIsetLang(vi, tmpstr);
      }
 	  
@@ -263,7 +254,7 @@ VIfromLine(VIewobj *vi, char *line)
 	  for (cp++,i=0; (*cp!='\0'&& *cp!='>'); cp++,i++)
 	       tmpstr[i] = *cp;
 	  tmpstr[i]='\0';
-	  line = cp+1;
+	  line = (*cp == '\0') ? cp : cp+1;
 	  VIsetSize(vi, tmpstr);
      }
 
@@ -273,20 +264,30 @@ VIfromLine(VIewobj *vi, char *line)
      return(TRUE);
 }
 
-char *
-VIgetViewnLang(VIewobj *vi, char *line)
+/*
+ * Put the type and the language of a view in line, cutting it at size bytes.
+ * Returns line, which is empty if the view has no type.
+ */
+
+const char *
+VIgetViewnLang(VIewobj *vi, char *line, size_t size)
 {
      char *cp;
 
-     if (VIgetType(vi) == NULL)
+     if (VIgetType(vi) == NULL) {
+	  if (size > 0) {
+	       line[0] = '\0';
+	       return(line);
+	  }
 	  return("");
-     strcpy(line, VIgetType(vi));
+     }
 
      cp = VIgetLang(vi);
-     if (cp != NULL && *cp != '\0') {
-	  strcat(line, " ");
-	  strcat(line, VIgetLang(vi));
-     }
+     if (cp != NULL && *cp != '\0')
+	  snprintf(line, size, "%s %s", VIgetType(vi), cp);
+     else
+	  snprintf(line, size, "%s", VIgetType(vi));
+
      return(line);
 }
 
@@ -302,7 +303,8 @@ VIAfromBL(VIewArray *via, Blockobj *bl)
      char *cp;
      VIewobj   *vi;
 
-     if (strcasecmp(BLgetName(bl),"VIEWS")!=0)
+     cp = BLgetName(bl);
+     if (cp == NULL || strcasecmp(cp, "VIEWS") != 0)
 	  return;
 
      vi  = VInew();
@@ -319,27 +321,36 @@ VIAfromBL(VIewArray *via, Blockobj *bl)
 }
   
 
-char *
-VIgetPrettyView(VIewobj *vi, char *line)
+/*
+ * Put a description of a view in line, like VIgetViewnLang()
+ */
+
+const char *
+VIgetPrettyView(VIewobj *vi, char *line, size_t size)
 {
-     char *cp;
+     const char *lang, *estsize;
 
-     if (VIgetType(vi) == NULL)
+     if (VIgetType(vi) == NULL) {
+	  if (size > 0) {
+	       line[0] = '\0';
+	       return(line);
+	  }
 	  return("");
-     strcpy(line, VIgetType(vi));
-
-     cp = VIprettyLang(vi, "");
-     if (cp != NULL && *cp != '\0') {
-	  strcat(line, " ");
-	  strcat(line, cp);
      }
 
-     cp = VIgetSize(vi);
-     if ( (cp != NULL) && (*cp != '\0') ) {
-	strcat(line, " [");
-	strcat(line, cp);
-	strcat(line, "]");
-     }
+     lang = VIprettyLang(vi, "");
+     if (lang == NULL)
+	  lang = "";
+
+     estsize = VIgetSize(vi);
+     if (estsize == NULL)
+	  estsize = "";
+
+     snprintf(line, size, "%s%s%s%s%s%s", VIgetType(vi),
+	      (*lang != '\0') ? " " : "", lang,
+	      (*estsize != '\0') ? " [" : "", estsize,
+	      (*estsize != '\0') ? "]" : "");
+
      return(line);
 }
 

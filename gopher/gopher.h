@@ -112,8 +112,11 @@
 #endif
 
 /* Prototypes */
-RETSIGTYPE CleanupandExit(int exitval);
+NORETURN void CleanupandExit(int exitval);
 void showfile(GopherObj *ZeGopher);
+#ifndef VMS
+int BackgroundProcess(void);
+#endif
 
 /** Get the configuration variables **/
 

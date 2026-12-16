@@ -46,9 +46,24 @@
  *********************************************************************/
 
 
+#include <limits.h>
+
 #include "DAarray.h"
 
 #include "Malloc.h"
+#include "STRstring.h"
+
+/*
+ * Return the number of bytes in size pointers, or (size_t) -1 if that doesn't
+ * fit in a size_t, which STRalloc() will refuse.  size must be at least 1.
+ */
+static size_t
+DAbytes(int size)
+{
+     if ((size_t) size > (size_t) -1 / sizeof(void *))
+	  return((size_t) -1);
+     return((size_t) size * sizeof(void *));
+}
 
 /*
  * Create a new dynamic array
@@ -63,16 +78,20 @@
 DynArray *
 DAnew(
   int size,
-  void * (*newfn)(void),
-  void   (*initfn)(void *),
-  void   (*destroyfn)(void *),
-  void   (*copyfn)(void *, void *))
+  DAnewfn newfn,
+  DAinitfn initfn,
+  DAdestroyfn destroyfn,
+  DAcopyfn copyfn)
 {
      DynArray *temp;
      int i;
      
-     temp = (DynArray*) malloc(sizeof(DynArray));
-     temp->objects = (char **) malloc(size * sizeof(char *));
+     /* Need at least 1 entry, since DApush() doubles the size. */
+     if (size < 1)
+	  size = 1;
+
+     temp = (DynArray*) STRalloc(NULL, sizeof(DynArray));
+     temp->objects = (void **) STRalloc(NULL, DAbytes(size));
      temp->newfn     = newfn;
      temp->initfn    = initfn;
      temp->destroyfn = destroyfn;
@@ -85,7 +104,7 @@ DAnew(
 
      if (newfn != NULL)
 	  for (i = 0; i < size; i++)
-	       temp->objects[i] = (char *) newfn();
+	       temp->objects[i] = newfn();
 
      temp->maxsize = size;
      return(temp);
@@ -120,16 +139,13 @@ DAinit(DynArray *da)
 void
 DAgrow(DynArray *da, int size)
 {
-     char **temp;
+     void **temp;
      int i;
 
      if (size < da->maxsize)
 	  return; /** Size is smaller than requested **/
 
-     temp = (char **) realloc(da->objects, size*sizeof(char*));
- 
-     if (temp == NULL)
-	  perror("Out of memory!!!\n"), exit(-1);
+     temp = (void **) STRalloc(da->objects, DAbytes(size));
 
      if (temp != da->objects) {
 	  da->objects = temp;
@@ -149,53 +165,19 @@ DAgrow(DynArray *da, int size)
  */
 
 void
-DApush(DynArray *da, char *obj)
+DApush(DynArray *da, void *obj)
 {
      int top;
 
      top = DAgetTop(da);
      
      if (top == da->maxsize)
-	  DAgrow(da, da->maxsize*2);
+	  DAgrow(da, da->maxsize > INT_MAX / 2 ? INT_MAX : da->maxsize * 2);
 
      da->copyfn(DAgetEntry(da, top), obj);
 
      DAsetTop(da, top+1);	        	/* update end of list */
 }
-
-char *
-DApop(DynArray *da)
-{
-     int top;
-     char *newobj;
-     
-     top = DAgetTop(da);
-
-     if (top == 0)
-	  return(NULL);  /** Nothing to pop! **/
-
-     newobj = da->newfn();
-     da->initfn(newobj);
-     
-     top--;
-     da->copyfn(newobj, DAgetEntry(da, top));
-
-     DAsetTop(da, top);
-
-     return(newobj);
-}
-
-void 
-DAsort(DynArray *da, int (*sortfn)(const void **, const void **))
-{
-     char *moo;
-
-     moo = (char *) &((da->objects)[0]);
-     
-     qsort(moo, da->Top,
-	   sizeof(char *), sortfn);
-}
-
 
 void
 DAcpy(DynArray *dest, DynArray *orig)
@@ -206,7 +188,7 @@ DAcpy(DynArray *dest, DynArray *orig)
      dest->newfn = orig->newfn;
      dest->initfn = orig->initfn;
      dest->destroyfn = orig->destroyfn;
-     dest->copyfn = dest->copyfn;
+     dest->copyfn = orig->copyfn;
 
      for (i=0; i<DAgetTop(orig); i++) {
 	  DApush(dest, DAgetEntry(orig,i));
@@ -217,21 +199,14 @@ DAcpy(DynArray *dest, DynArray *orig)
 #include <stdio.h>
 #include "String.h"
 
-char *makespace()
+void *makespace(void)
 {
      return(malloc(256));
 }
 
 int DEBUG = 1;
 
-int
-moostrcmp(char **s1, char **s2)
-{
-     printf("Comparing %s, %s\n", *s1,*s2);
-     return(strcmp(*s1,*s2));
-}
-
-void main()
+int main(void)
 {
      DynArray *test;
      int i;
@@ -239,7 +214,7 @@ void main()
 
      printf("Testing Dynamic Arrays...\n\n");
      
-     test = DAnew(5, makespace, NULL, NULL, strcpy);
+     test = DAnew(5, makespace, NULL, NULL, (DAcopyfn) strcpy);
 
      DApush(test, "ziggy\n");
      DApush(test, "iggy\n");
@@ -254,12 +229,7 @@ void main()
 	  printf(DAgetEntry(test, i));
      }
 
-     DAsort(test, moostrcmp);
-
-     for (i=0; i< 10; i++) {
-	  printf(DAgetEntry(test, i));
-     }
-
+     return(0);
 }
 
 #endif

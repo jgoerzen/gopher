@@ -5,6 +5,12 @@
 
 extern boolean DEBUG;
 
+/* Like fprintf() to stderr */
+#ifdef __GNUC__
+__attribute__((format(printf, 1, 2)))
+#endif
+void Debugf(const char *fmt, ...);
+
 #ifdef DEBUGGING
 #  include <stdio.h>
 #  define Debug(str,val) if (DEBUG) { fprintf(stderr,str,val); }

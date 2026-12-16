@@ -108,130 +108,6 @@
 #include "Malloc.h"
 
 
-/*
- * This turns the linger output off
- */
-
-void
-SOCKlinger(int sockfd, boolean onoff)
-{
-#if defined(SO_LINGER) && !defined(NO_LINGER)
-    struct linger linger;
-     
-    linger.l_onoff = onoff;
-    linger.l_linger = 0;
-    if (setsockopt(sockfd, SOL_SOCKET, SO_LINGER, (char *)&linger,
-		   sizeof (linger)) < 0)
-	 perror("server: can't turn off linger sockopt"),exit(-1);
-#endif
-}
-
-
-
-/*
- * This function returns a socket file descriptor bound to the given port
- */
-
-#if !defined(CMUIP) && !defined(NETLIB)
-int
-SOCKbind_to_port(int port)
-{
-    struct sockaddr_in serv_addr;
-    int reuseaddr = 1;
-    int sockfd;
-    
-    
-    if ( (sockfd = socket(AF_INET, SOCK_STREAM, 0)) < 0)
-	 perror("server: can't open stream socket"), exit(-1);
-    
-    /** Bind our local address so that the client can send to us **/
-    
-    bzero((char *) &serv_addr, sizeof(serv_addr));
-    serv_addr.sin_family 		= AF_INET;
-    serv_addr.sin_addr.s_addr 	= htonl(INADDR_ANY);
-    serv_addr.sin_port		= htons(port);
-    
-    if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, (char *)&reuseaddr,
-		   sizeof(reuseaddr)) < 0)
-	  perror("server: can't set REUSEADDR!"),exit(-1);
-    
-    if (bind(sockfd, (struct sockaddr *) &serv_addr, sizeof(serv_addr)) <0)
-	 return(-1);
-/*	 perror("server: can't bind local address"),exit(-1);*/
-    
-    SOCKlinger(sockfd, FALSE);
-    return(sockfd);
-}
-
-
-
-/*
- * This routine finds out the hostname of the server machine.
- * It uses a couple of methods to find the fully qualified 
- * Domain name
- *
- * If gdchost is non NULL then use that paramater instead of 
- * the code in here.
- */
-
-char *
-SOCKgetDNSname(char *gdchost)
-{
-     static char DNSname[MAXHOSTNAMELEN];
-     struct hostent *hp;
-
-     if (gdchost != NULL && *gdchost != '\0')
-	  return(gdchost);
-
-     DNSname[0] = '\0';
-     /* Work out our fully-qualified name, for later use */
-     
-     if (gethostname(DNSname, MAXHOSTNAMELEN) != 0) {
-	  fprintf(stderr, "Cannot determine the name of this host\n");
-	  exit(-1);
-     }
-
-     /* Now, use gethostbyname to (hopefully) do a nameserver lookup */
-     hp = gethostbyname( DNSname);
-
-     /*
-      ** If we got something, and the name is longer than hostname, then
-      ** assume that it must the the fully-qualified hostname
-      */
-     if ( hp!=NULL && strlen(hp->h_name) > strlen(DNSname) ) 
-	  strncpy( DNSname, hp->h_name, MAXHOSTNAMELEN );
-
-     return(DNSname);
-}
-
-
-/*
- * Tries to figure out what the currently connected port is.
- * 
- * If it's a socket then it will return the port of the socket, 
- * if it isn't a socket then it returns -1.
- */
-
-int 
-SOCKgetPort(int fd)
-{
-     struct sockaddr_in serv_addr;
-
-     socklen_t length = sizeof(serv_addr);
-     
-     /** Try to figure out the port we're running on. **/
-     
-     if (getsockname(fd, (struct sockaddr *) &serv_addr,&length) == 0)
-	  return(ntohs(serv_addr.sin_port));
-     else
-	  return(-1);
-
-}
-
-#endif /* not CMUIP nor NETLIB */
-
-
-
 /* SOCKconnect performs a connection to socket 'service' on host
  * 'host'.  Host can be a hostname or ip-address.  If 'host' is null, the
  * local host is assumed.   The parameter full_hostname will, on return,
@@ -248,8 +124,9 @@ SOCKconnect(char *hostname, int port)
 #if !defined(CMUIP) && !defined(NETLIB)
      struct sockaddr_in Server;
      struct hostent *HostPtr;
-     int sockfd = 0;
-     unsigned int ERRinet = -1;
+     /* volatile since we use it after CTRLClongjmp() */
+     volatile int sockfd = 0;
+     unsigned int ERRinet = (unsigned int) -1;
 
 #ifdef _CRAY
      ERRinet = 0xFFFFFFFF;  /* -1 doesn't sign extend on 64 bit machines */
@@ -260,6 +137,11 @@ SOCKconnect(char *hostname, int port)
      if (hostname == NULL || *hostname == '\0')
 	  return(ErrSocketNullHost);
 
+     if (port < 0 || port > 65535) {
+	  errno = EINVAL;
+	  return(ErrSocketConnect);
+     }
+
 #ifdef DGUX
      Server.sin_addr = inet_addr(hostname);
      if (Server.sin_addr.s_addr == ERRinet)
@@ -267,16 +149,19 @@ SOCKconnect(char *hostname, int port)
      if ((Server.sin_addr.s_addr = inet_addr(hostname)) == ERRinet)
 #endif
      {
-	  if ((HostPtr = gethostbyname(hostname)) != NULL) {
+	  if ((HostPtr = gethostbyname(hostname)) != NULL &&
+	      HostPtr->h_addrtype == AF_INET &&
+	      HostPtr->h_length == sizeof(Server.sin_addr)) {
 	       bzero((char *) &Server, sizeof(Server));
-	       bcopy(HostPtr->h_addr, (char *) &Server.sin_addr, HostPtr->h_length);
-	       Server.sin_family = HostPtr->h_addrtype;
+	       bcopy(HostPtr->h_addr, (char *) &Server.sin_addr,
+		     sizeof(Server.sin_addr));
+	       Server.sin_family = AF_INET;
 	  } else
 	       return (ErrSocketGetHost);
      } else
 	  Server.sin_family = AF_INET;
 
-     Server.sin_port = (unsigned short) htons(port);
+     Server.sin_port = htons((unsigned short) port);
 
      /*** Open the socket ***/
 
@@ -292,16 +177,17 @@ SOCKconnect(char *hostname, int port)
 
      /*** Connect ***/
      if (ControlCpressed) { /* Already interrupted */
+	  closenet(sockfd);
+	  return(ErrSocketInterrupted);
+     }
+     if (CTRLCsetjmp(Jmpenv)) {
+	  /* Note controlcJmp will reprime controlc and set flag*/
+	  Debugmsg("interruptable_connect triggered\r\n")
+	  closenet(sockfd);
 	  return(ErrSocketInterrupted);
      }
      if (signal(SIGINT, controlcJmp) == SIG_ERR)
 	  perror("signal died:\n"), exit(-1);
-
-     if (setjmp(Jmpenv)) {
-	  /* Note controlcJmp will reprime controlc and set flag*/
-	  Debug("interruptable_connect triggered\r\n",NULL)
-	       return(ErrSocketInterrupted);
-     }
 
      if (connect(sockfd, (struct sockaddr *) &Server, sizeof(Server)) < 0) {
 	  closenet(sockfd);
@@ -310,6 +196,7 @@ SOCKconnect(char *hostname, int port)
      }
      reprimeControlc();
 
+     readreset();
      return(sockfd);
 
 #else /* !NETLIB && !CMUIP */
@@ -345,6 +232,7 @@ SOCKconnect(char *hostname, int port)
 	       return (ErrSocketGetHost);
           return (ErrSocketGetService);
      }
+     readreset();
      return (iSock);
 #else /* ifdef NETLIB:  assume CMUIP */
      short channel;
@@ -376,109 +264,9 @@ SOCKconnect(char *hostname, int port)
 	  if (cmu_iosb.xxx == NET$_DSNAMERR)
 	       return (ErrSocketGetHost);
      }
+     readreset();
      return (channel);
 #endif
 #endif
 
 }
-
-
-
-
-/*
- *
- */
-
-#if !defined(CMUIP) && !defined(NETLIB)         /* temp - MLH */ 
-int
-SOCKlisten(struct sockaddr_in * We)
-{
-     int             sockfd = 0;
-     struct hostent *HostPtr;
-     socklen_t       len = sizeof(struct sockaddr);
-     char            name[100];
-
-
-     sockfd = SOCKbind_to_port(sockfd);
-     if (listen(sockfd, 5) || getsockname(sockfd, (struct sockaddr *) We, &len)) {
-          closenet(sockfd);
-          return(ErrSocketGetHost);
-     }
-     
-     gethostname(name, 100);
-     if ((HostPtr = gethostbyname(name)))
-          bcopy(HostPtr->h_addr, (char *) &We->sin_addr, HostPtr->h_length);
-     return(sockfd);
-}
-
-
-/* SOCKaccept accepts a connection form some socket. *
- * Errors: ErrSocket* defined in Sockets.h
- */
-
-int
-SOCKaccept(int s, struct sockaddr_in we)
-{
-     int            sockfd    = 0;
-     socklen_t      len       = sizeof(struct sockaddr);
-     unsigned short tem;
-
-     tem = ntohs(we.sin_port);
-
-     Debugmsg("Here we go...\n");
-
-     if ((sockfd = accept(s, (struct sockaddr *) &we, &len)) < 0) {
-	  return ErrSocketConnect;
-     }
-     close(s); /* Der Mohr hat seine Schuldigkeit getan */
-
-     return(sockfd);
-}
-
-
-
-/*
- * SOCKnetnames -- return the network, subnet, and host names of
- * our peer process for the Internet domain.
- *
- *      Parameters:     "sock" is our socket
- *                      "host_name"
- *                      is filled in by this routine with the
- *                      corresponding ASCII names of our peer.
- *       
- *                      if there doesn't exist a hostname in DNS etal,
- *                      the IP# will be inserted for the host_name
- *
- *                      "ipnum" is filled in with the ascii IP#
- */
-
-void
-SOCKnetnames(int  sockfd, char *host_name, char *ipnum)
-{
-     struct sockaddr_in      sa;
-     socklen_t               length;
-     struct hostent          *hp;
-
-     length = sizeof(sa);
-     if (getpeername(sockfd, (struct sockaddr *)&sa, &length))
-	  /** May fail if sockfd has been closed **/
-	  return;
-
-     if (ipnum != NULL)
-	  strcpy(ipnum, inet_ntoa(sa.sin_addr));
-
-     if (host_name != NULL)
-	  strcpy(host_name, inet_ntoa(sa.sin_addr));
-
-#ifdef LOG_IP_ONLY
-     hp = NULL;
-#else
-     hp = gethostbyaddr((char *) &sa.sin_addr,sizeof (sa.sin_addr), AF_INET);
-#endif
-
-     if (hp != NULL && host_name != NULL)
-	  (void) strcpy(host_name, hp->h_name);
-
-}
-
-#endif  /** CMUIP etal **/

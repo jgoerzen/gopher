@@ -45,49 +45,67 @@
  *
  *********************************************************************/
 
-#ifdef VMS
-void
-sig_child()
-{ }
-
-#else /* not VMS */
- 
-
 #include "gopher.h"
 
+#ifndef VMS
+
+#include <errno.h>
+#include <fcntl.h>
 #include "Wait.h"
 
-#if defined(SIGTSTP) && !defined(_CRAY)   /* True on a BSD system */
-#include <sys/file.h>
-#endif
+/*
+ * Create a process that runs in the background, in a new session with no
+ * controlling terminal.  Any of stdin, stdout, and stderr that are the
+ * terminal become /dev/null.
+ *
+ * This forks twice and waits for the first child, so that the background
+ * process isn't our child and never becomes a zombie.
+ *
+ * Returns 0 in the background process, which has to end with _exit().
+ * Returns 1 in the client, or -1 if we can't fork.
+ */
 
-#include <sys/ioctl.h>
-
-/* A little signal handler that handles those damn zombies */
-
-
-void
-sig_child(int sig)
+int
+BackgroundProcess(void)
 {
-     /*
-      * Use the waitpid() system call with the WNOHANG option
-      */
-
-     int pid;
-
      Portawait status;
+     pid_t     pid;
+     int       fd, null;
 
-     while ( (pid = waitpid(-1, &status, WNOHANG|WUNTRACED)) > 0)
-	  ;
+     if ((pid = fork()) < 0)
+	  return(-1);
+
+     if (pid > 0) {
+	  while (waitpid(pid, &status, 0) < 0)
+	       if (errno != EINTR)
+		    return(-1);
+	  return(Gwaitstatus(status) == 0 ? 1 : -1);
+     }
+
+     if ((pid = fork()) != 0)
+	  _exit(pid < 0 ? 1 : 0);
+
+     signal(SIGINT, SIG_DFL);
+     signal(SIGQUIT, SIG_DFL);
+     signal(SIGTERM, SIG_DFL);
+     signal(SIGHUP, SIG_DFL);
+#ifdef SIGTSTP
+     signal(SIGTSTP, SIG_DFL);
+#endif
+#ifdef SIGWINCH
+     signal(SIGWINCH, SIG_DFL);
+#endif
+     ControlCpressed = FALSE;
+
+     null = open("/dev/null", O_RDWR);
+     for (fd = 0; fd <= 2; fd++)
+	  if (isatty(fd) && (null < 0 || dup2(null, fd) < 0))
+	       close(fd);
+     if (null > 2)
+	  close(null);
+
+     (void) setsid();
+     return(0);
 }
-
-
-#ifdef SIGCHLD
-#ifndef SIGCLD
-#  define SIGCLD SIGCHLD
-#endif
-#endif
-
-
 
 #endif  /* not VMS */

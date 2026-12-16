@@ -28,6 +28,7 @@
  *********************************************************************/
 
 #include <stdio.h>
+#include "Debug.h"
 
 int DEBUG = 0;
 
@@ -57,5 +58,6 @@ va_dcl
 #endif
 
      (void) vfprintf(stderr, fmt, args);
+     va_end(args);
 }
 

@@ -96,7 +96,7 @@ $ vgl = f$verify(1)
 $ link'debug'-
        gopher.objd,manager.objd,globals.objd,ourutils.objd,cso.objd,-
        html2.objd,CURcurses.objd,gopherrc.objd,download.objd,pager.objd,-
-       form.objd,upload.objd,[-.object]'objectlib'/lib,-
+       upload.objd,subprocs.objd,[-.object]'objectlib'/lib,-
        sys$library:vaxccurse/lib,-
        sys$disk:[.vmsopts]'optfile'/opt
 $ vgl = 'f$verify(0)'
@@ -105,7 +105,7 @@ $ vgl = f$verify(1)
 $ link'debug'-
        gopher.obj,manager.obj,globals.obj,ourutils.obj,cso.obj,-
        html2.obj,CURcurses.obj,gopherrc.obj,download.obj,pager.obj,-
-       form.obj,upload.obj,[-.object]'objectlib'/lib,-
+       upload.obj,subprocs.obj,[-.object]'objectlib'/lib,-
        sys$library:vaxccurse/lib,-
        sys$disk:[.vmsopts]'optfile'/opt
 $ vgl = 'f$verify(0)'
