@@ -242,3 +242,6 @@ fixes.
 
 - Fixed `make install` stopping if the prefix didn't exist, and installing the
   configuration files with mode 0755 instead of 0644.  (old)
+
+- Fixed the `gopherrc` man page dropping the line with the example display and
+  print commands, `'more -d %s' or 'lpr %s'`.  (old)
