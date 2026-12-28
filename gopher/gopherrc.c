@@ -8,7 +8,7 @@
  * Paul Lindner, University of Minnesota CIS.
  *
  * Copyright 1991, 1992 by the Regents of the University of Minnesota
- * Copyright 2000-2005 by John Goerzen and the Gopehr developers
+ * Copyright 2000-2026 by John Goerzen and the Gopehr developers
  * see the file "Copyright" in the distribution for conditions of use.
  *********************************************************************
  * MODULE: gopherrc.c
@@ -744,7 +744,7 @@ RCfromUserFile(RCobj *rc)
 		      GOPHER_NICKNAME);
 	       fputs(Gtxt("Copyright (C) 1991-2000 by the Regents of the "
 			  "University of Minnesota\n"
-			  "Copyright (C) 2000-2005 John Goerzen and the "
+			  "Copyright (C) 2000-2026 John Goerzen and the "
 			  "gopher developers\n\n",5), stdout);
 	       fputs(Gtxt("Press RETURN to continue\n",7), stdout);
 	       while ('\n' != getchar())
