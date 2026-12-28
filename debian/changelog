@@ -1,9 +1,10 @@
-gopher (4.0.0) UNRELEASED; urgency=medium
+gopher (4.0.0) unstable; urgency=high
 
-  * New release.  See CHANGES.md (doc/changelog.md in the source) for
-    the changes.
+  * New upstream release.  Substantial work to make it be compatible with
+    newer C standards and to address security issues.  Numerous security
+    issues have been addressed, hence urgency=high.  CVEs not yet assigned.
 
- -- John Goerzen <jgoerzen@complete.org>  Sat, 12 Dec 2026 11:30:00 -0600
+ -- John Goerzen <jgoerzen@complete.org>  Mon, 28 Dec 2026 14:35:33 -0600
 
 gopher (3.0.19+nmu1) unstable; urgency=medium
 
