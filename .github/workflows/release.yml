@@ -33,6 +33,7 @@ jobs:
       # (dynamic and static on amd64 and arm64, static on armhf and i386)
       # and macOS.  The labels for the BSD binaries are in ci.yml.  Every
       # release binary is tested.
+      # macOS is left out for now.  See the note in ci.yml.
       #
       # The static binaries use musl, so they don't depend on the glibc of
       # the build host.  ci.yml cross-builds armhf on the arm64 runner, and
@@ -44,8 +45,7 @@ jobs:
         {"os":"ubuntu-24.04","platform":"linux","arch":"amd64","libc":"musl","label":"gopher-linux-amd64-static-${{ needs.version.outputs.version }}"},
         {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","libc":"musl","label":"gopher-linux-arm64-static-${{ needs.version.outputs.version }}"},
         {"os":"ubuntu-24.04-arm","platform":"linux","arch":"armhf","libc":"musl","label":"gopher-linux-armhf-static-${{ needs.version.outputs.version }}"},
-        {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"gopher-linux-i386-static-${{ needs.version.outputs.version }}"},
-        {"os":"macos-latest","platform":"macos","arch":"arm64","label":"gopher-macos-arm64-${{ needs.version.outputs.version }}"}
+        {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"gopher-linux-i386-static-${{ needs.version.outputs.version }}"}
         ]
 
   # Package the assets for every platform, and upload them all with a

@@ -60,6 +60,9 @@ jobs:
       #
       # The first list runs on push to master.  The second runs on pull
       # requests.  Fedora and BSD builds run in separate jobs.
+      #
+      # macOS is left out for now, since its GitHub runners are having
+      # trouble.  Revert the commit that added this note to restore it.
       matrix:
         include: >-
           ${{ fromJson(inputs.matrix || (github.event_name == 'push' && '[
@@ -67,14 +70,12 @@ jobs:
           {"os":"ubuntu-26.04","platform":"linux","arch":"amd64","configure-args":"--enable-locale --enable-debug CFLAGS=\"-g -O2 -DMODIFIABLE_GRIPE_TO\"","label":"ubuntu26.04-amd64-locale"},
           {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","libc":"musl","label":"ubuntu24.04-arm64-musl"},
           {"os":"ubuntu-24.04-arm","platform":"linux","arch":"armhf","libc":"musl","label":"ubuntu24.04-armhf-musl"},
-          {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"debian13-i386-musl"},
-          {"os":"macos-latest","platform":"macos","arch":"arm64","label":"macos-arm64"}
+          {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"debian13-i386-musl"}
           ]' || '[
           {"os":"ubuntu-26.04","platform":"linux","arch":"amd64","label":"ubuntu26.04-amd64"},
           {"os":"ubuntu-26.04","platform":"linux","arch":"amd64","configure-args":"--enable-locale --enable-debug CFLAGS=\"-g -O2 -DMODIFIABLE_GRIPE_TO\"","label":"ubuntu26.04-amd64-locale"},
           {"os":"ubuntu-24.04-arm","platform":"linux","arch":"armhf","libc":"musl","label":"ubuntu24.04-armhf-musl"},
-          {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"debian13-i386-musl"},
-          {"os":"macos-latest","platform":"macos","arch":"arm64","label":"macos-arm64"}
+          {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"debian13-i386-musl"}
           ]')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
