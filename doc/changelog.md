@@ -5,7 +5,7 @@ for the changes in earlier releases.
 
 # Gopher 4.0.0
 
-Unreleased
+December 28, 2026
 
 Gopher 4.0.0 is the result of an extensive effort to modernize the Gopher
 codebase, let it compile cleanly on more modern platforms, and address security
