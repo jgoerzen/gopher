@@ -40,8 +40,8 @@ clean:
 	rm -f build-stamp configure-stamp
 
 	# Add here commands to clean up after the build process.
-	-$(MAKE) distclean
-	-$(MAKE) clean
+	# distclean runs clean, and a clean tree has no Makefile
+	[ ! -f Makefile ] || $(MAKE) distclean
 	-rm -f `find . -name "config.cache"`
 	-rm -f config.status
 	-rm -f `find . -name "config.log"`
