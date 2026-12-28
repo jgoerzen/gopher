@@ -169,7 +169,8 @@ object/libgopher.a: $(srcdir)/object/*c $(srcdir)/object/*h
 #
 # test_alloc includes source files from object/ so that it can replace
 # malloc().  This works because we link with the archive, and the linker leaves
-# out the object files that such a test replaces.
+# out the object files that such a test replaces.  test_sockets does the same
+# to replace connect().
 #
 # BSD make doesn't have $(shell) either, so run pkg-config in the rule.
 # --static adds the libraries that a static libcheck.a needs.
@@ -194,7 +195,8 @@ UNIT_TESTS = tests/unit/bin/test_daarray \
 	tests/unit/bin/test_views \
 	tests/unit/bin/test_bufcopy \
 	tests/unit/bin/test_gopherobj \
-	tests/unit/bin/test_alloc
+	tests/unit/bin/test_alloc \
+	tests/unit/bin/test_sockets
 
 check: objects $(UNIT_TESTS)
 	@status=0; \

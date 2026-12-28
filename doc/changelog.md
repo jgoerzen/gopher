@@ -217,6 +217,9 @@ fixes.
   URLs for items with non-ASCII selectors, and ports above 65535 connecting to
   another port.  (old)
 
+- Fixed `gopher` and `gophfilt` sometimes hanging on OpenBSD when they
+  connected to a server on the same machine.  (old)
+
 - Fixed the client showing "Unknown error" for every failed connection instead
   of the reason.  (3.0.2, 2002, 5253445)
 

@@ -107,6 +107,62 @@
 #include "Sockets.h"
 #include "Malloc.h"
 
+#ifndef VMS
+#  include <errno.h>
+#  include <fcntl.h>
+#  include <poll.h>
+#endif
+
+#if !defined(CMUIP) && !defined(NETLIB)
+/*
+ * Like connect() for a socket that blocks, but checks the connection every
+ * second.  On OpenBSD, connect() can sleep forever even though the connection
+ * is there.
+ *
+ * A signal handler can jump out of this, so close the socket in that case.
+ */
+
+static int
+SOCKwaitconnect(int sockfd, struct sockaddr *addr, int len)
+{
+#ifdef VMS
+     return(connect(sockfd, addr, len));
+#else
+     struct pollfd pfd;
+     socklen_t errlen;
+     int flags, count, error = 0;
+
+     flags = fcntl(sockfd, F_GETFL, 0);
+     if (flags < 0 || fcntl(sockfd, F_SETFL, flags | O_NONBLOCK) < 0)
+	  return(-1);
+
+     if (connect(sockfd, addr, (socklen_t) len) < 0) {
+	  /* The connection goes on after a signal */
+	  if (errno != EINPROGRESS && errno != EINTR)
+	       return(-1);
+
+	  pfd.fd = sockfd;
+	  pfd.events = POLLOUT;
+	  do {
+	       pfd.revents = 0;
+	       count = poll(&pfd, 1, 1000);
+	       if (count < 0 && errno != EINTR)
+		    return(-1);
+	  } while (count <= 0);
+
+	  errlen = sizeof(error);
+	  if (getsockopt(sockfd, SOL_SOCKET, SO_ERROR, &error, &errlen) < 0)
+	       return(-1);
+	  if (error != 0) {
+	       errno = error;
+	       return(-1);
+	  }
+     }
+     return(fcntl(sockfd, F_SETFL, flags) < 0 ? -1 : 0);
+#endif
+}
+#endif
+
 
 /* SOCKconnect performs a connection to socket 'service' on host
  * 'host'.  Host can be a hostname or ip-address.  If 'host' is null, the
@@ -189,7 +245,8 @@ SOCKconnect(char *hostname, int port)
      if (signal(SIGINT, controlcJmp) == SIG_ERR)
 	  perror("signal died:\n"), exit(-1);
 
-     if (connect(sockfd, (struct sockaddr *) &Server, sizeof(Server)) < 0) {
+     if (SOCKwaitconnect(sockfd, (struct sockaddr *) &Server,
+			 (int) sizeof(Server)) < 0) {
 	  closenet(sockfd);
 	  reprimeControlc();
 	  return (ErrSocketConnect);
