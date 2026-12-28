@@ -1,5 +1,6 @@
 """Tests for make install, using a copy of the build in a scratch directory."""
 import os
+import re
 import shutil
 import subprocess
 
@@ -7,10 +8,31 @@ import pytest
 
 from conftest import BUILD
 
-pytestmark = pytest.mark.skipif(
-    not (os.path.exists(os.path.join(BUILD, "configure"))
-         and os.path.exists(os.path.join(BUILD, "config.status"))),
-    reason="the build directory has no configured source tree")
+
+def have_compiler():
+    """Return True if we have the compiler from the Makefile.config of BUILD.
+
+    The build may have used one in a container, as the i386 build in CI does.
+    """
+    try:
+        with open(os.path.join(BUILD, "Makefile.config"),
+                  errors="replace") as config:
+            for line in config:
+                if re.match(r"CC\s*=\s*\S", line):
+                    compiler = line.split("=", 1)[1].split()[0]
+                    return shutil.which(compiler) is not None
+    except FileNotFoundError:
+        pass
+    return True
+
+
+pytestmark = [
+    pytest.mark.skipif(
+        not (os.path.exists(os.path.join(BUILD, "configure"))
+             and os.path.exists(os.path.join(BUILD, "config.status"))),
+        reason="the build directory has no configured source tree"),
+    pytest.mark.skipif(
+        not have_compiler(), reason="needs the compiler of the build")]
 
 
 def run(tree, command):

@@ -122,7 +122,8 @@ jobs:
       # i386 builds inside a Debian container
       # (tools/i386-musl-container.sh) for the i486 instruction set.  The
       # amd64 runner can run the result, so the Python tests don't need
-      # the container.
+      # the container.  The tests in tests/test_install.py need the
+      # compiler, so they skip there.
       #
       # The steps below share settings through GITHUB_ENV.  RUN holds the
       # container prefix for i386 and is empty otherwise.
