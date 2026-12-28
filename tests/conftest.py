@@ -291,7 +291,8 @@ def start_client(server, tmp_path):
             (home / ".gopherrc").write_bytes(gopherrc)
         env = {**{k: v for k, v in os.environ.items()
                   if k not in ("TERM", "LINES", "COLUMNS")},
-               "HOME": str(home), **env}
+               # Without SHELL, the client refuses to set options
+               "HOME": str(home), "SHELL": "/bin/sh", **env}
         client = Client([*args, "-p", "/", "127.0.0.1", str(server.port)],
                         str(cwd), env, columns, filesize=filesize)
         clients.append(client)

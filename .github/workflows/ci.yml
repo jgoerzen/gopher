@@ -254,7 +254,7 @@ jobs:
             gcc make diffutils findutils gawk pkgconf-pkg-config \
             ncurses-devel ncurses-base \
             check-devel python3-pytest python3-pytest-xdist \
-            python3-pytest-timeout shadow-utils util-linux
+            python3-pytest-timeout procps-ng shadow-utils util-linux
 
       # Container steps run as root, but we want a regular user
       - name: Set up unprivileged user
