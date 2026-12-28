@@ -69,7 +69,7 @@
 
 #ifdef NO_WAITPID_WAIT3
 #  define Portawait int
-   pid_t waitpid();
+   pid_t waitpid(pid_t pid, int *status, int options);
 #  define Gwaitstatus(a) (a)
 
 #else

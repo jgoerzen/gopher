@@ -77,19 +77,15 @@ typedef struct url_struct Url;
 #include "GSgopherobj.h"
 UrlServiceType URLgetService(Url *url);
 
-Url  *URLnew();
+Url  *URLnew(void);
 void  URLdestroy(Url *url);
-void  URLfromGS(Url *url, GopherObj *gs, char *ticket);
-void  URLmakeHTML(Url *url);
+void  URLfromGS(Url *url, GopherObj *gs, const char *ticket);
 char *URLgetTransport(Url *url);
 char *URLgetHost(Url *url);
 int   URLgetPort(Url *url);
 
 char  URLgetGophType(Url *url);
 char *URLgetPath(Url *url);
-char *URLgetHost(Url *url);
-int   URLgetPort(Url *url);
 char *URLgetUser(Url *url);
-char *URLgetPass(Url *url);
 
 #endif /* URL_H */

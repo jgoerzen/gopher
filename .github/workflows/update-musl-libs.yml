@@ -1,0 +1,45 @@
+name: Update musl library pins
+
+# Dependabot can't do this, since ncurses and check for the musl static
+# builds are just pinned in shell variables in tools/build-musl-libs.sh and
+# come from GNU FTP and GitHub Releases.  So this checks for new versions on
+# a schedule, and opens a PR if there are any.
+#
+# Requires "Allow GitHub Actions to create and approve pull requests"
+# to be enabled in repository Settings > Actions > General.
+#
+# Time is in UTC
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check ncurses and check versions against upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tools/update-musl-libs-check.sh \
+            "$RUNNER_TEMP/musl-libs-summary.md"
+
+      - name: Add to job summary
+        run: cat "$RUNNER_TEMP/musl-libs-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open pull request if any pin changed
+        uses: peter-evans/create-pull-request@v8
+        with:
+          commit-message: Update musl static library pins
+          title: Update musl static library pins
+          body-path: ${{ runner.temp }}/musl-libs-summary.md
+          branch: bot/update-musl-libs
+          delete-branch: true

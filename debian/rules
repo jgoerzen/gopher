@@ -12,14 +12,11 @@
 # This has to be exported to make some magic below work.
 export DH_OPTIONS
 
-export DEB_CFLAGS_MAINT_APPEND = -std=gnu17
-
 configure: configure-stamp
 configure-stamp:
 	dh_testdir
 	# Add here commands to configure the package.
 	dh_autoreconf
-	ln -vs /usr/share/gnulib/lib/getloadavg.c .
 	dh_auto_configure -- --disable-auth
 	touch configure-stamp
 
@@ -50,7 +47,7 @@ clean:
 	-rm -f `find . -name "config.log"`
 	-rm -f Makefile.config gopher/Makefile gopher/locales/Makefile \
 		Makefile config.h doc/Makefile \
-		gophfilt/Makefile object/Makefile getloadavg.c
+		gophfilt/Makefile object/Makefile
 
 	dh_clean
 
@@ -62,11 +59,7 @@ install: build
 	dh_installdirs
 
 	# Add here commands to install the package into debian/gopher.
-	$(MAKE) install prefix=`pwd`/debian/gopher/usr \
-		PREFIX=`pwd`/debian/gopher/usr \
-		DESTDIR=`pwd`/debian/gopher
-
-	#chmod -R a-x debian/gopher/etc
+	$(MAKE) install DESTDIR=`pwd`/debian/gopher
 
 	#dh_movefiles
 	#chmod u+x debian/gopher/etc/gopher debian/gopher/etc 
@@ -91,6 +84,10 @@ binary-indep: build install
 	dh_installinfo
 #	dh_undocumented
 	dh_installchangelogs 
+	# Install after dh_installchangelogs (not via debian/docs), or else
+	# dh_installchangelogs would overwrite debian/changelog with it.
+	install -m 0644 doc/changelog.md \
+		debian/gopher/usr/share/doc/gopher/CHANGES.md
 	dh_link
 	dh_compress
 	dh_fixperms
@@ -121,6 +118,10 @@ binary-arch: build install
 	dh_installinfo
 #	dh_undocumented
 	dh_installchangelogs 
+	# Install after dh_installchangelogs (not via debian/docs), or else
+	# dh_installchangelogs would overwrite debian/changelog with it.
+	install -m 0644 doc/changelog.md \
+		debian/gopher/usr/share/doc/gopher/CHANGES.md
 	dh_strip
 	dh_link
 	dh_compress

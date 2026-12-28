@@ -1,17 +1,19 @@
-$
+$ codeset=ISO-8859-1
+$set 1
+$ 
 $ This Swedish Translation is made by Johan Svensson <Johan@ecsdg.lu.se>,
 $ EkonomiCentrum Software Development Group, Lund University, Sweden.
 $ Please send comments and suggestions to him about this file!
 $ 1994-06-08
 $ ---
 $ This file may be used freely as long as the text above follows the work.
-$
+$ 
 
 $quote "
 
-$
+$ 
 $ Welcome message...
-$
+$ 
 
 1 "Välkommen till  Gophers underbara värld!\n\n"
 2 "Gopher har begränsningar i sitt användningsområde och\n"
@@ -24,12 +26,12 @@ $
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "Kan inte skriva till gophers inställningsfil!!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 9 "Användning: %s [-sSbDr] [-T typ] [-p sökväg] [-t titel] [datorvärd port]+\n"
 10 "     -s        Säkert läge, användare utan eget konto\n"
@@ -41,9 +43,9 @@ $
 16 "     -r        Fjärranvändare\n"
 17 "     -D        Avlusningsläge\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "Bläddringshjälp"
 19 "u, ^G, vänster  : Återgå till meny"
@@ -70,9 +72,9 @@ $
 32 "Ställ in applikationer för utskrift"
 33 "Definiera ny Content-Type"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "Varning!!!!!, du håller på att lämna Internet"
 35 "Gopher programmet och koppla upp dig mot en annan datorvärd."
 36 "Om du kör fast kan du hålla ner ctrl och"
@@ -81,22 +83,22 @@ $
 39 "Kopplar upp %.40s, port %d med %s."
 40 "Kopplar upp %.40s med %s."
 41 "Använd kontonamnet \"%.40s\" för att logga in"
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "Varning!!!!!, du håller på att lämna Internet Gopher"
 43 "Klienten och koppla upp dig mot en HTML Klient. Använd"
 44 "klientens Hjälp om du inte kan programmets kommandon."
 45 "När du lämnar programmet, kommer du tillbaks till"
 46 "Internet Gopher Klienten."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "Tyvärr, denna klient stödjer inte HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "Kan tyvärr inte hitta en administratör för detta objekt!"
 
 $ 
@@ -249,9 +251,9 @@ $ Default language/region gopher+ view to choose
 
 232 "Talar du svenska?"
 
-$
+$ 
 $ Add to post-pager option list in SecureMode and NoShellMode
-$
+$ 
 237 ", %sD%s för att ladda ner:"
 238 ", <D> för att ladda ner:"
 

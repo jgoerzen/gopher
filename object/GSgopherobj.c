@@ -357,7 +357,7 @@
 
 #include "String.h"
 #include "STRstring.h"
-#include "Regex.h"
+#include "BUFcopy.h"
 #include <stdio.h>
 #include "compatible.h"
 #include <errno.h>
@@ -377,11 +377,11 @@ unsigned long errno;
  */
 
 GopherObj *
-GSnew()
+GSnew(void)
 {
      GopherObj *temp;
 
-     temp = (GopherObj *) malloc(sizeof(GopherObj));
+     temp = (GopherObj *) STRalloc(NULL, sizeof(GopherObj));
 
      temp->Selstr    = STRnew();
      temp->Title     = STRnew();
@@ -407,7 +407,7 @@ void
 GSplusnew(GopherObj *gs)
 {
      if (gs->gplus == NULL) {
-	  gs->gplus = (GplusObj *) malloc(sizeof(GplusObj));
+	  gs->gplus = (GplusObj *) STRalloc(NULL, sizeof(GplusObj));
      }
      
      gs->gplus->Admin    = STRnew();
@@ -419,6 +419,20 @@ GSplusnew(GopherObj *gs)
 }
 
 
+/*
+ * Remove the local file of gs, if there is one.  gs keeps the name.
+ */
+
+void
+GSunlinkLocalFile(GopherObj *gs)
+{
+     char *localfile = GSgetLocalFile(gs);
+
+     if (localfile != NULL)
+	  unlink(localfile);
+}
+
+
 /*** Destroy gopher object ***/
 
 void
@@ -427,8 +441,7 @@ GSdestroy(GopherObj *gs)
      STRdestroy(gs->Selstr);
      STRdestroy(gs->Title);
      STRdestroy(gs->Host);
-     if (GSgetLocalFile(gs) != NULL)
-	  unlink(GSgetLocalFile(gs));
+     GSunlinkLocalFile(gs);
      STRdestroy(gs->Localfile);
      STRdestroy(gs->Localview);
 
@@ -470,8 +483,7 @@ GSinit(GopherObj *gs)
      STRinit(gs->Title);
      STRinit(gs->Selstr);
      STRinit(gs->Host);
-     if (GSgetLocalFile(gs) != NULL)
-	  unlink(GSgetLocalFile(gs));
+     GSunlinkLocalFile(gs);
      STRinit(gs->Localfile);
      STRinit(gs->Localview);
 
@@ -512,9 +524,7 @@ GSplusInit(GopherObj *gs)
  */
 
 void
-GSsetURL(gs, url)
-  GopherObj *gs;
-  char      *url;
+GSsetURL(GopherObj *gs, const char *url)
 {
      if (gs->url == NULL)
 	  gs->url = URLnew();
@@ -568,7 +578,7 @@ GSgetView(GopherObj *gs, int viewnum)
 
 
 char *
-GSgetURL(GopherObj *gs, char *ticket)
+GSgetURL(GopherObj *gs, const char *ticket)
 {
      if (gs->url == NULL) {
 	  gs->url = URLnew();
@@ -580,7 +590,7 @@ GSgetURL(GopherObj *gs, char *ticket)
 
 
 char *
-GSgetURLhtml(GopherObj *gs, char *ticket)
+GSgetURLhtml(GopherObj *gs, const char *ticket)
 {
      char *cp = GSgetURL(gs, ticket);
      char *cp2;
@@ -589,14 +599,15 @@ GSgetURLhtml(GopherObj *gs, char *ticket)
      if ((cp != NULL) && (strncmp(cp, "gopher://", 9) == 0)) {
 	  if ( GSgplusInited(gs) ) {
 	       for (views=0; views< GSgetNumViews(gs); views++) {
-		    if (!(strncasecmp(VIgetType(GSgetView(gs,views)),
-				      "text/html", 9))) {
+		    cp2 = VIgetType(GSgetView(gs, views));
+		    if (cp2 != NULL &&
+			strncasecmp(cp2, "text/html", 9) == 0) {
 
-			 cp = strdup(cp);
+			 cp = STRdupl(cp);
 
 			 /** find the type character **/
 			 cp2 = strchr(cp+10, '/');
-			 if (cp2 != NULL) {
+			 if (cp2 != NULL && cp2[1] != '\0') {
 			      *(++cp2) = 'h';
 			      cp2++;
 			      if (strncmp(cp2, "%2a",3)==0) {
@@ -610,26 +621,27 @@ GSgetURLhtml(GopherObj *gs, char *ticket)
 					     *cp2 = 'h';
 					}
 				   }
-			       } else
+			       } else if (*cp2 != '\0')
 				    *cp2 = 'h';
      			 }
 		     }
 	       }
 	  } 
 	  if (strstr(cp, "/1validate%201") != NULL) {
-	       cp = strdup(cp);
+	       cp = STRdupl(cp);
 	       cp2 = strchr(cp+10, '/');
-	       if (cp2 != NULL) {
+	       if (cp2 != NULL && strlen(cp2) > 13) {
 		    *(++cp2) = 'h';
 		    *(++cp2) = 'h';
 		    *(cp2+11) = 'h';
 	       }
 	  }
 	  else if (strstr(cp, "/hhalidate%201") != NULL) {
-	       cp = strdup(cp);
+	       cp = STRdupl(cp);
 	       cp2 = strchr(cp+10, '/');
-	       *(cp2+13) = 'h';
-	  } else if (*(GSgetPath(gs)) == '*') {
+	       if (cp2 != NULL && strlen(cp2) > 13)
+		    *(cp2+13) = 'h';
+	  } else if (GSgetPath(gs) != NULL && *(GSgetPath(gs)) == '*') {
 	       /** This is a validated item.. **/
 	       ;
 	  }
@@ -639,47 +651,8 @@ GSgetURLhtml(GopherObj *gs, char *ticket)
 
 }
 
-static char *
-GStoNetURL(GopherObj *gs, char *url,  char *ticket)
-{
-     char *path, *ftphost, *ftppath;
-
-     *url = '\0';
-     path  = GSgetPath(gs);
-
-     /** This is a server specific hack for now..  **/
-     if (path == NULL)
-	  return(NULL);
-
-     if ((path != NULL) && (strncmp(path, "ftp://", 6) == 0)) {
-	  strcpy(url, path);
-	  return(url);
-     }
-     else if ((path != NULL) && (strncmp(path, "ftp:", 4) == 0) ) {
-	  ftphost = path+4;
-	  ftppath = strchr(ftphost, '@');
-
-	  if (ftppath != NULL)
-	  {
-	       sprintf(url, "ftp://%.*s/", (int) (ftppath - ftphost), ftphost);
-	       
-	       ftppath++;
-
-	       /*** The rest is the file/path ***/
-	       if (*ftppath == '/')
-		    ftppath++;
-
-	       strcat(url, ftppath);
-	       return(url);
-	  }
-     }
-     strcpy(url,GSgetURLhtml(gs,ticket));
-     return(url);
-}
-
-
 Blockobj*
-GSfindBlock(GopherObj *gs, char *blockname)
+GSfindBlock(GopherObj *gs, const char *blockname)
 {
      int x;
      
@@ -693,7 +666,8 @@ GSfindBlock(GopherObj *gs, char *blockname)
 }
 
 void
-GSsetBlock(GopherObj *gs, char *blockname, char *text, boolean appendIfPoss)
+GSsetBlock(GopherObj *gs, const char *blockname, const char *text,
+	   boolean appendIfPoss)
 {
      Blockobj *bl = NULL;
      boolean newbl = FALSE;
@@ -766,19 +740,26 @@ GSgetModDateTM(GopherObj *gs)
 {
      static struct tm time;
      char *cp;
+     int  i;
 #ifndef NO_MKTIME
      time_t converted;
 #endif
 
-     if ( (gs->gplus == NULL) || (STRget(gs->gplus->ModDate) == NULL) )
-          return NULL;
+     if (gs->gplus == NULL)
+	  return NULL;
+     cp = STRget(gs->gplus->ModDate);
+     if (cp == NULL)
+	  return NULL;
 
-     cp = strchr(STRget(gs->gplus->ModDate), '<');
+     cp = strchr(cp, '<');
      if (cp == NULL)
           return NULL;
 
 #define ASCII_TO_INT(a)     (a - '0')
-     /* Should really do some sanity checking on the input here */
+     for (i = 1; i <= 14; i++)
+	  if (cp[i] < '0' || cp[i] > '9')
+	       return NULL;
+
      time.tm_year = ((ASCII_TO_INT(cp[1]) * 1000) + (ASCII_TO_INT(cp[2]) * 100)
                    + (ASCII_TO_INT(cp[3]) * 10) + ASCII_TO_INT(cp[4]) ) - 1900;
      time.tm_mon  = (ASCII_TO_INT(cp[5])  * 10) + ASCII_TO_INT(cp[6]) - 1;
@@ -811,19 +792,25 @@ GSgetModDate(GopherObj *gs)
 {
      char	    dateBuf[256];
      char	    *datetime;
+     char	    *moddate;
      struct tm	    *modTime;
 
-     if ( (gs->gplus == NULL) || (STRget(gs->gplus->ModDate) == NULL) )
-          return NULL;
+     if (gs->gplus == NULL)
+	  return NULL;
+     moddate = STRget(gs->gplus->ModDate);
+     if (moddate == NULL)
+	  return NULL;
 
      modTime = GSgetModDateTM(gs);
 
      if ( (modTime != NULL) &&
 	  strftime(dateBuf, sizeof(dateBuf) - 16, "%c ", modTime) )
      {
-          datetime = strchr(STRget(gs->gplus->ModDate), '<');
+          datetime = strchr(moddate, '<');
           if (datetime != NULL)
-               strncat(dateBuf, datetime, 16);
+               (void) BUFprintf(dateBuf + strlen(dateBuf),
+				sizeof(dateBuf) - strlen(dateBuf),
+				"%.16s", datetime);
 
           STRset(gs->gplus->ModDate, dateBuf);
      }
@@ -835,7 +822,7 @@ GSgetModDate(GopherObj *gs)
 
 
 void
-GSsetAdmin(GopherObj *gs, char *admin)
+GSsetAdmin(GopherObj *gs, const char *admin)
 {
      if (gs->gplus == NULL)
 	  GSplusnew(gs);
@@ -846,7 +833,7 @@ GSsetAdmin(GopherObj *gs, char *admin)
 
 
 void
-GSsetModDate(GopherObj *gs, char *str)
+GSsetModDate(GopherObj *gs, const char *str)
 {
      if (gs->gplus == NULL) GSplusnew(gs);
      STRset(gs->gplus->ModDate, str);
@@ -857,7 +844,8 @@ GSsetModDate(GopherObj *gs, char *str)
 /** Add a view for a specific gopherobj **/
 
 void
-GSaddView(GopherObj *gs, char *view, char *language, int estsize)
+GSaddView(GopherObj *gs, const char *view, const char *language,
+	  int estsize)
 {
      char tmpstr[64];
      VIewobj *temp;
@@ -877,205 +865,52 @@ GSaddView(GopherObj *gs, char *view, char *language, int estsize)
      VIdestroy(temp);
 }
 
-void
-GSdelTopView(GopherObj *gs)
-{
-#define VIApop(a) (DApop((DynArray*)(a)))
-     VIApop(gs->gplus->Views);
-}
-
-void
-GSaddBlock(GopherObj *gs, char *Blockname, char *file)
-{
-     Blockobj *bl;
-
-     bl = BLnew();
-     BLsetName(bl, Blockname);
-     BLsetFile(bl, file);
-     ;
-     if (gs->gplus == NULL)
-	  GSplusnew(gs);
-
-     BLApush(gs->gplus->OtherBlocks, bl);
-
-     BLdestroy(bl);
-}
-
-
-
 /*
  * Send a gopher reference into an fd
  */
 
-static char *nullword = "(NULL)";
+static const char nullword[] = "(NULL)";
 
 void
-GStoNet(GopherObj *gs, int sockfd, GSformat fmt, char *ticket)
+GStoNet(GopherObj *gs, int sockfd)
 {
-     char buf[1024];
+     char buf[64];
      int i;
      Blockobj *bl;
+     char *cp;
+     String *line;
 
-     if (ticket == NULL)
-	  ticket = "";
+     for (i=0; i< GSgetNumBlocks(gs); i++) {
+	  bl = GSgetBlock(gs, i);
+	  cp = BLgetName(bl);
+	  if (cp != NULL && strcasecmp(cp, "ONLYHTML")==0)
+	       return;
+     }
+     line = STRnew();
 
      buf[0] = GSgetType(gs);
-     
+     buf[1] = '\0';
      if (buf[0] == '\0')	/* For example a .names with no Type */
-	buf[0] = '3'; 
+	  buf[0] = '3';
 
-     if (fmt == GSFORM_G0) {
-	  for (i=0; i< GSgetNumBlocks(gs); i++) {
-	       bl = GSgetBlock(gs, i);
-	       if (strcasecmp(BLgetName(bl), "ONLYHTML")==0)
-		    return;
-	  }
-	  snprintf(buf + 1, 
-		   sizeof(buf) - 1,
-		   "%s\t%s%s\t%s\t%d",
-		   GSgetTitle(gs) ? GSgetTitle(gs) : nullword,
-		   ticket         ? ticket : nullword,
-		   GSgetPath(gs)  ? GSgetPath(gs) : nullword,
-		   GSgetHost(gs)  ? GSgetHost(gs) : nullword,
-		   GSgetPort(gs));
-	  
-	  if (GSisAsk(gs))
-	       strcat(buf, "\t?\r\n");
-	  else if (GSisGplus(gs))
-	       strcat(buf, "\t+\r\n");
-	  else
-	       strcat(buf, "\r\n");
-	  
-	  writestring(sockfd, buf);
-	  Debug("GStoNet:%s", buf);
-     } 
-     else if (fmt == GSFORM_GPLUS) {
-	  ;
-     }
-     else if (fmt == GSFORM_HTML) {
-	  char url[256];
-	  for (i=0; i < GSgetNumBlocks(gs); i++) {
-	       bl = GSgetBlock(gs, i);
-	       if (strcmp(BLgetName(bl), "NOHTML") == 0)
-		    return;
-	  }
+     STRset(line, buf);
+     STRcat(line, GSgetTitle(gs) ? GSgetTitle(gs) : nullword);
+     STRcat(line, "\t");
+     STRcat(line, GSgetPath(gs)  ? GSgetPath(gs) : nullword);
+     STRcat(line, "\t");
+     STRcat(line, GSgetHost(gs)  ? GSgetHost(gs) : nullword);
+     (void) BUFprintf(buf, sizeof(buf), "\t%d", GSgetPort(gs));
+     STRcat(line, buf);
 
-	  if (GSgetType(gs) == A_INFO) {
-	       writestring(sockfd, "<DT>");
-	       if (strncmp(GSgetTitle(gs), "----------------",16)==0) {
-		    writestring(sockfd, "<HR>");
-	       } else
-		    writestring(sockfd, GSgetTitle(gs));
-	       writestring(sockfd, "<BR>");
-	       return;
-	  }
-	  GStoNetURL(gs, url, ticket);
-	  if (url[0] == '\0')
-	       return;
-	  snprintf(buf, sizeof(buf),
-		   "<A HREF=\"%s\">%s</A>\r\n", url, GSgetTitle(gs));
-	  writestring(sockfd, buf);
+     if (GSisAsk(gs))
+	  STRcat(line, "\t?");
+     else if (GSisGplus(gs))
+	  STRcat(line, "\t+");
+     STRcat(line, "\r\n");
 
-	  if (GSgplusInited(gs)) {
-	       Blockobj *bl;
-
-	       bl = GSfindBlock(gs, "ABSTRACT");
-	       if (bl != NULL) {
-		    writestring(sockfd, "<DD>");
-		    BLtoNet(bl, sockfd, FALSE);
-		    writestring(sockfd, "\r\n");
-	       }
-	  }
-
-	  if (GSgetWeight(gs) != 0) {
-	       snprintf(buf, sizeof(buf),
-			"<DD>Score: %d\r\n", GSgetWeight(gs));
-	       writestring(sockfd, buf);
-	  }
-     }
-	  
-}
-
-
-/*
- * Send a long gopher data descriptor
- *
- * filter is a character array of blocks to send
- */
-
-void
-GSplustoNet(GopherObj *gs, int sockfd, char **filter, char *ticket)
-{
-     int      i;
-     char     tmpstr[256];
-     boolean  sendviews, sendadmin, sendothers;
-
-     for (i=0; i < GSgetNumBlocks(gs); i++) {
-	  if (strcmp(BLgetName(GSgetBlock(gs, i)), "ONLYHTML") == 0)
-	       return;
-     }
-
-     if (filter == NULL)
-	  sendviews = sendadmin = sendothers = TRUE;
-     else {
-	  sendviews = sendadmin = sendothers = FALSE;
-	  for (i=0; filter[i] != NULL ;i++) {
-	       if (strcasecmp(filter[i], "VIEWS")==0)
-		    sendviews = TRUE;
-	       else if (strcasecmp(filter[i], "ADMIN")==0)
-		    sendadmin = TRUE;
-	       else 
-		    sendothers = TRUE;
-	  }
-     }    
-     
-     
-     /** Send out the old style INFO stuff **/
-     writestring(sockfd, "+INFO: ");
-     GStoNet(gs,sockfd, GSFORM_G0, ticket);
-
-
-     /** Only write out "interesting" URLs **/
-
-     if (GSgetURL(gs,ticket) != NULL) {
-	  if (strncmp(GSgetURL(gs,ticket), "gopher:", 7) != 0) {
-	       writestring(sockfd, "+URL:\r\n ");
-	       writestring(sockfd, GSgetURL(gs,ticket));
-	       writestring(sockfd, "\r\n");
-	  }
-     }
-
-
-     if (GSgplusInited(gs)) {
-	  /*** Should special case for local filename.... ***/
-	  
-	  if (GSgetAdmin(gs) != NULL && GSgetModDate(gs) != NULL && sendadmin){
-	       writestring(sockfd, "+ADMIN:\r\n Admin: ");
-	       writestring(sockfd, GSgetAdmin(gs));
-	       writestring(sockfd, "\r\n Mod-Date: ");
-	       writestring(sockfd, GSgetModDate(gs));
-	       if (GSgetTTL(gs) > -1) {
-		    writestring(sockfd, "\r\n TTL: ");
-		    snprintf(tmpstr, sizeof(tmpstr), "%d", GSgetTTL(gs));
-		    writestring(sockfd, tmpstr);
-	       }
-	       writestring(sockfd, "\r\n");
-	  }
-	  if (GSgetNumViews(gs) > 0 && sendviews) {
-	       writestring(sockfd, "+VIEWS:\r\n");
-	       for (i=0 ; i< GSgetNumViews(gs); i++) {
-		    VItoLine(GSgetView(gs, i), tmpstr);
-		    writestring(sockfd, tmpstr);
-		    writestring(sockfd, "\r\n");
-	       }
-	  }
-	  
-	  if (sendothers) {
-
-	       for (i=0; i< GSgetNumBlocks(gs); i++)
-		    BLtoNet(GSgetBlock(gs, i),sockfd, TRUE);
-	  }
-     }
+     writestring(sockfd, STRget(line));
+     Debug("GStoNet:%s", STRget(line));
+     STRdestroy(line);
 }
 
 
@@ -1095,6 +930,7 @@ GSplusfromNet(GopherObj *gs, int fd)
      boolean nextinfo = FALSE;
      char plusfield;
      Blockobj *bl;
+     const char *bname;
      char inputline[512];
      
      if (gs->gplus == NULL)
@@ -1165,9 +1001,12 @@ GSplusfromNet(GopherObj *gs, int fd)
 
 
 	       /*** See what the block is. Transform it if necessary ***/
-	       if (strcasecmp(BLgetName(bl), "VIEWS")==0) {
+	       bname = BLgetName(bl);
+	       if (bname == NULL)
+		    bname = "";
+	       if (strcasecmp(bname, "VIEWS")==0) {
 		    VIAfromBL(gs->gplus->Views, bl);
-	       } else if (strcasecmp(BLgetName(bl), "ADMIN")==0) {
+	       } else if (strcasecmp(bname, "ADMIN")==0) {
 		    int	 saveAdminBlock = 0;
 
 		    for (i=0; i<BLgetNumLines(bl); i++) {
@@ -1187,7 +1026,7 @@ GSplusfromNet(GopherObj *gs, int fd)
 		    if (saveAdminBlock)
 			 BLApush(gs->gplus->OtherBlocks, bl);
 	       
-	       } else if (strcasecmp(BLgetName(bl), "URL")==0) {
+	       } else if (strcasecmp(bname, "URL")==0) {
 		    char *cp;
 
 		    cp = BLgetLine(bl, 0);
@@ -1229,7 +1068,6 @@ GSplusfromNet(GopherObj *gs, int fd)
 
 
 
-extern int readfield();
 
 #if 0
 static void
@@ -1297,6 +1135,7 @@ GSfromNet(GopherObj *gs, int sockfd)
      case A_EOI:
 	  if (foo[1] == '\r' && foo[2] == '\n')
 	       return(1);
+	  G_FALLTHROUGH;
      default:
 	  /** Can't handle this type **/
 	  readline(sockfd, foo, 1024);/** Cleanup **/
@@ -1331,6 +1170,7 @@ GSfromNet(GopherObj *gs, int sockfd)
 	  switch (*(cp+1)) {
 	  case '?':
 	       GSsetAsk(gs, TRUE);
+	       G_FALLTHROUGH;
 	  case '+':
 	       GSsetGplus(gs, TRUE);
 	       break;
@@ -1369,6 +1209,34 @@ GScpy(GopherObj *dest, GopherObj *orig)
      
 }
 
+/*
+ * Callbacks for DAarray that call the function of the same name without "DA"
+ */
+
+void *
+GSnewDA(void)
+{
+     return((void *) GSnew());
+}
+
+void
+GSinitDA(void *elem)
+{
+     GSinit((GopherObj *) elem);
+}
+
+void
+GSdestroyDA(void *elem)
+{
+     GSdestroy((GopherObj *) elem);
+}
+
+void
+GScpyDA(void *dest, void *orig)
+{
+     (void) GScpy((GopherObj *) dest, (GopherObj *) orig);
+}
+
 void
 GSpluscpy(GopherObj *dest, GopherObj *orig)
 {
@@ -1404,7 +1272,8 @@ GSmerge(GopherObj *gs, GopherObj *overlay)
 	       GSsetType(gs, GSgetType(overlay));
 	       tempstr = GSgetPath(gs);
 	       
-	       if (*tempstr != A_DIRECTORY) {
+	       if (tempstr != NULL && *tempstr != '\0' &&
+		   *tempstr != A_DIRECTORY) {
 		    tempstr[0] = GSgetType(overlay);
 		    GSsetPath(gs, tempstr);
 	       }
@@ -1443,24 +1312,19 @@ GSmerge(GopherObj *gs, GopherObj *overlay)
 	       GSsetModDate(gs, GSgetModDate(overlay));
  	  if (GSgetNumViews(gs) && oldFileType == A_FILE
 	      && GSgetType(gs) != A_FILE) {
-	       char *vs, vsize[64], *vc, vcomments[256];
 	       VIewobj *temp;
-	       if ((vs = VIgetSize(GSgetView(gs, 0))))
-		    strcpy(vsize, vs);
-	       if ((vc = VIgetComments(GSgetView(gs, 0))))
-		    strcpy(vcomments, vc);
-	       VIAdestroy(gs->gplus->Views);
-	       gs->gplus->Views    = VIAnew(10);
+
 	       temp = VInew();
+	       VIcpy(temp, GSgetView(gs, 0));
 	       VIsetType(temp, "");
 	       VIsetLang(temp, "");
-	       VIsetSize(temp, vsize);
-	       VIsetComments(temp, vcomments);
+	       VIAdestroy(gs->gplus->Views);
+	       gs->gplus->Views    = VIAnew(10);
 	       VIApush(gs->gplus->Views, temp);
 	       VIdestroy(temp);
  	  }
  	  if (GSgetNumViews(overlay))
-	       BLAcpy(gs->gplus->Views, overlay->gplus->Views);
+	       VIAcpy(gs->gplus->Views, overlay->gplus->Views);
      }
      
      DebugGSplusPrint(gs,"GSmerge: Result");
@@ -1484,7 +1348,7 @@ GScmp(GopherObj *gs1, GopherObj *gs2)
 
 /*********** The following functions implement the gopher/gopher+
   protocol, mostly
-  GSconnect(), then GStransmit(), GSsendHeader() GSrecvHeader();
+  GSconnect(), then GStransmit(), GSrecvHeader();
 ************/
 
 
@@ -1514,84 +1378,92 @@ GSconnect(GopherObj *gs)
 
 
 /*
- * GStransmit sends the request from the client to the server
- *
- * All parameters are optional except for gs and sockfd.
- * 
- * the rest pertain to gopher+ transmission.
+ * Add text to the request in buf at *len, and update *len.  If buf is NULL,
+ * only count the length.  text can be NULL.
  */
-
-void 
-GStransmit(GopherObj *gs, int sockfd, char *search, char *command, char *view)
+static void
+GSrequestadd(char *buf, size_t *len, const char *text)
 {
-     char *cp;
-     char **ask = GSgetAskdata(gs);
-     int i;
+     size_t textlen;
 
-     writestring(sockfd, GSgetPath(gs));
+     if (text == NULL)
+	  return;
+     textlen = strlen(text);
+     if (buf != NULL)
+	  memcpy(buf + *len, text, textlen);
+     *len += textlen;
+}
+
+/*
+ * Build the request for GStransmit() in buf and return its length.  Call it
+ * with a NULL buf first to find out how big buf has to be.  The request isn't
+ * NUL-terminated.
+ */
+static size_t
+GSrequest(GopherObj *gs, char *buf, const char *search,
+	  const char *command, const char *view)
+{
+     char   **ask = GSgetAskdata(gs);
+     size_t len = 0;
+     int    i;
+
+     GSrequestadd(buf, &len, GSgetPath(gs));
      if (search != NULL) {
-	  writestring(sockfd, "\t");
-	  writestring(sockfd, search);
+	  GSrequestadd(buf, &len, "\t");
+	  GSrequestadd(buf, &len, search);
      }
 
      /** Only send if gplus **/
-     if  (!GSisGplus(gs)) {
-	  writestring(sockfd, "\r\n");
-	  return;
+     if (!GSisGplus(gs)) {
+	  GSrequestadd(buf, &len, "\r\n");
+	  return(len);
      }
 
      if (command != NULL) {
-	  writestring(sockfd, "\t");
-	  writestring(sockfd, command);
-     }	  
-
-     if (view != NULL) {
-	  writestring(sockfd, view);
+	  GSrequestadd(buf, &len, "\t");
+	  GSrequestadd(buf, &len, command);
      }
-     if (ask == NULL) 
-	  writestring(sockfd, "\r\n");
-     else {
-	  writestring(sockfd, "\t1\r\n");
+     GSrequestadd(buf, &len, view);
 
-	  GSsendHeader(sockfd, -1);
-	  
-	  for (i=0; ;i++) {
-	       cp = ask[i];
-
-	       if (cp == NULL)
-		    break;
-
-	       writestring(sockfd, cp);
-	       writestring(sockfd, "\r\n");
-	  }
-	  writestring(sockfd, ".\r\n");
+     if (ask == NULL) {
+	  GSrequestadd(buf, &len, "\r\n");
+	  return(len);
      }
+
+     /* We don't send the length of the answers */
+     GSrequestadd(buf, &len, "\t1\r\n+-1\r\n");
+     for (i = 0; ask[i] != NULL; i++) {
+	  GSrequestadd(buf, &len, ask[i]);
+	  GSrequestadd(buf, &len, "\r\n");
+     }
+     GSrequestadd(buf, &len, ".\r\n");
+     return(len);
 }
-
-
 
 /*
- * GSsendHeader generates an appropriate header on sockfd
+ * GStransmit sends the request from the client to the server
  *
+ * All parameters are optional except for gs and sockfd.
+ *
+ * the rest pertain to gopher+ transmission.
+ *
+ * The request goes out in one write.  With several small ones, the Nagle
+ * algorithm can hold back the later ones until the server sends a delayed
+ * ACK.
  */
-void
-GSsendHeader(int sockfd, long size)
+
+void 
+GStransmit(GopherObj *gs, int sockfd, const char *search,
+	   const char *command, const char *view)
 {
-     char sizestr[64];
+     size_t len = GSrequest(gs, NULL, search, command, view);
+     char   *buf = STRalloc(NULL, len + 1);
 
-     snprintf(sizestr, sizeof(sizestr), "+%ld\r\n", size);
-     writestring(sockfd, sizestr);
-}
-
-
-/** GSsendErrorHeader sends an error message header/message to the client **/
-void
-GSsendErrorHeader(GopherObj *gs, int sockfd, int errortype, char *errormsg)
-{
-     char tmpstr[512];
-
-     snprintf(tmpstr, sizeof(tmpstr), "-%d %s\r\n", errortype, errormsg);
-     writestring(sockfd, tmpstr);
+     (void) GSrequest(gs, buf, search, command, view);
+     if (writen(sockfd, buf, (int) len) != (int) len) {
+	  Debugmsg("GStransmit: writen failed\n");
+     }
+     free(buf);
 }
 
 
@@ -1687,19 +1559,21 @@ GSgetginfo(GopherObj *gs, boolean   savename)
      /** Send out the request **/
      if ((sockfd = GSconnect(gs)) <0) {
 	  /*check_sock(sockfd, GSgetHost(gs), GSgetPort(gs));*/
+	  if (tempname != NULL)
+	       STRdestroy(tempname);
 	  return;
      }
      
      GStransmit(gs, sockfd, NULL, "!", NULL);
      bytes = GSrecvHeader(gs,sockfd);
 
-     if (bytes == 0)
-	  return;
+     if (bytes != 0) {
+	  /***  Read off the first info block ***/
+	  readtoken(sockfd, inputline, sizeof(inputline), ' ');
 
-     /***  Read off the first info block ***/
-     readtoken(sockfd, inputline, sizeof(inputline), ' ');
-
-     GSplusfromNet(gs, sockfd);
+	  GSplusfromNet(gs, sockfd);
+     }
+     closenet(sockfd);
      
      if (savename) {
 	  GSsetTitle(gs, STRget(tempname));
@@ -1725,19 +1599,13 @@ int
 GSfromLink(
   GopherObj *gs,
   FileIO    *fio,
-  char      *host,
-  int       port,
-  char      *directory,
-  char      *peer)
+  const char *host,
+  int       port)
 {
      int doneflags = 0;
-     char buf[1024];
+     char buf[2048];		/* GSfromNet() limits a selector to 1023 */
      int bytesread;
 
-     boolean DomainDefault = TRUE; /** Default for using domain stuff yes/no */
-     boolean BadDomain = FALSE;	   /** For use with the Domain= line **/
-     boolean DidDomain = FALSE;    /** Needed to make Domain= lines
-				      into logical or's **/
      buf[0] = '\0';
 
 
@@ -1768,20 +1636,7 @@ GSfromLink(
 	  }
 
 	  else if (strncmp(buf, "Path=", 5)==0) {
-	       if (strncmp(buf+5, "~/",2) == 0 ||
-		   strncmp(buf+5, "./",2) == 0) {
-		    char tmpstr[256];
-		    
-		    *tmpstr = '.';
-		    strcpy(tmpstr+1, directory);
-		    if (directory[strlen(directory)-1] == '/')
-			 strcat(tmpstr, buf+7);
-		    else
-			 strcat(tmpstr, buf+6);
-		    GSsetPath(gs, tmpstr);
-		    GSsetHost(gs, host);
-	       } else
-		    GSsetPath(gs, buf+5);
+	       GSsetPath(gs, buf+5);
 	       doneflags |= G_PATH;
 	  }
  	  
@@ -1811,7 +1666,8 @@ GSfromLink(
 
 	       acp = buf+9;
 
-	       while (*(buf + strlen(buf)-1) == '\\' && bytesread >0) {
+	       while (bytesread > 0 && *buf != '\0' &&
+		      *(buf + strlen(buf)-1) == '\\') {
 		    /* A continuation line */
 		    *(buf + strlen(buf)-1) = '\0';
 		    GSsetAbstract(gs, acp);
@@ -1824,61 +1680,10 @@ GSfromLink(
 	       GSsetAdmin(gs, buf +6);
 	  else if (strncmp(buf, "URL=", 4) == 0)
 	       doneflags |= GSfromURL(gs, buf + 4, host, port, doneflags);
-	  else if (strncmp(buf, "Domaindef=", 10)==0 && peer != NULL) {
-	       DomainDefault = (strcasecmp(buf+10, "no")!=0);
-	       Debug("Default Domain is %s\n", buf+10);
-	  }
-	  else if (strncmp(buf, "Domain=", 7) ==0 && peer != NULL) {
-	       /** Check to see if the peer matches the domain **/
-	       int     peerlen,domainlen;
-	       boolean TestResult = !DomainDefault;
-	       char    *host = buf+7;
-
-	       if (*host == '!') {
-		    TestResult = TRUE;
-		    host++;
-	       }
-
-	       peerlen = strlen(peer);
-	       domainlen = strlen(host);
-
-	       if (DidDomain == TRUE && BadDomain == FALSE)
-		    break;
-
-	       if (domainlen > peerlen) {
-		    BadDomain = !TestResult;
-	       } else if (strncasecmp(buf+7, peer + peerlen - domainlen, domainlen)== 0) {
-		    /** Domains match, do it! **/
-		    BadDomain = TestResult;
-	       } else
-		    BadDomain = !TestResult;
-	       
-	       DidDomain = TRUE;
-	  }
-#ifndef VMS
-	  else if (strncmp(buf, "Domain_pat=", 11) ==0 && peer != NULL) {
-	       char    *host = buf+11;
-	       boolean TestResult = !DomainDefault;
-
-	       if (DidDomain == TRUE && BadDomain == FALSE)
-		    break;
-	       
-	       if (*host == '!') {
-		    host++;
-		    TestResult = TRUE;
-	       }
-
-	       /** Check for domain using regexps **/
-	       if (re_comp(host))
-		    break;
-	       if (re_exec(peer) == 1)
-		    BadDomain = TestResult;
-	       else
-		    BadDomain = !TestResult;
-
-	       DidDomain = TRUE;
-	  }
-#endif
+	  else if (strncmp(buf, "Domaindef=", 10) == 0 ||
+		   strncmp(buf, "Domain=", 7) == 0 ||
+		   strncmp(buf, "Domain_pat=", 11) == 0)
+	       continue;  /* Only a server uses these */
 	  else if (strncmp(buf, "TTL=", 4) == 0) {
 	       GSsetTTL(gs, atoi(buf+4));
 	  }
@@ -1888,8 +1693,9 @@ GSfromLink(
 
      Debugmsg("Done with this link item\n");
 
-     if (BadDomain)
-	  return(SOFTERROR);
+     /* Use an empty title if there was no Name= line */
+     if ((doneflags & G_PATH) && GSgetTitle(gs) == NULL)
+	  GSsetTitle(gs, "");
 
      if (bytesread == 0) {
 	  if (doneflags & G_PATH)
@@ -1912,14 +1718,20 @@ GSfromLink(
 
  
 int
-GSfromURL(GopherObj *gs, char *urltxt, char *host, int port, int doneflags)
+GSfromURL(GopherObj *gs, const char *urltxt, const char *host, int port,
+	  int doneflags)
 {
-     char tempbuf[256];
      Url  *url;
      UrlServiceType serviceType;
+     const char *path;
 
      url = URLnew();
      URLset(url, urltxt);
+
+     /* The path in an http or ftp URL starts with a slash */
+     path = URLgetPath(url);
+     if (path == NULL)
+	  path = "/";
 
      Debug("GSfromURL: %s\r\n",urltxt);
      GSsetURL(gs, urltxt);
@@ -1935,8 +1747,8 @@ GSfromURL(GopherObj *gs, char *urltxt, char *host, int port, int doneflags)
 	  }
 
 	  if (! (doneflags & G_PATH)) {
-	       snprintf(tempbuf, sizeof(tempbuf), "GET /%s", URLgetPath(url));
-	       GSsetPath(gs, tempbuf);
+	       STRset(gs->Selstr, "GET ");
+	       STRcat(gs->Selstr, path);
 	  } 
 	  doneflags |= G_PATH;
 
@@ -1958,6 +1770,7 @@ GSfromURL(GopherObj *gs, char *urltxt, char *host, int port, int doneflags)
 	       GSsetType(gs, A_TELNET);
 	       doneflags |= G_TYPE;
 	  }
+	  break;
 
      case tn3270:
 	  if (! (doneflags & G_TYPE)) {
@@ -1977,6 +1790,7 @@ GSfromURL(GopherObj *gs, char *urltxt, char *host, int port, int doneflags)
 
      default:
 	  /* A type we can't deal with... */
+	  URLdestroy(url);
 	  return(doneflags);
      }
 
@@ -2007,15 +1821,10 @@ GSfromURL(GopherObj *gs, char *urltxt, char *host, int port, int doneflags)
 
      if (serviceType == ftp) {
 	  if (!(doneflags & G_PATH)) {
-	       if (URLgetPath(url) != NULL && *URLgetPath(url) != '\0')
-		    snprintf(tempbuf, sizeof(tempbuf), 
-			     "ftp:%s@/%s", URLgetHost(url),
-			     URLgetPath(url));
-	       else
-		    snprintf(tempbuf, sizeof(tempbuf), 
-			     "ftp:%s@/", URLgetHost(url));
-
-	       GSsetPath(gs, tempbuf);
+	       STRset(gs->Selstr, "ftp:");
+	       STRcat(gs->Selstr, URLgetHost(url));
+	       STRcat(gs->Selstr, "@");
+	       STRcat(gs->Selstr, path);
 	       doneflags |= G_PATH;
 	  }
 	  if (! (doneflags & G_TYPE)) {
@@ -2047,10 +1856,33 @@ GSfromURL(GopherObj *gs, char *urltxt, char *host, int port, int doneflags)
 	  doneflags |= G_PATH;
      }
 
+     URLdestroy(url);
      return doneflags;
 }
   
 
+
+
+/*
+ * Write one line of a link.  A CR or LF in the value becomes a space, or else
+ * text from a server could add lines to the link.
+ */
+
+static void
+GSlinkline(int fd, const char *name, const char *value)
+{
+     char *line = STRdupl(value != NULL ? value : "");
+     char *cp;
+
+     for (cp = line; *cp != '\0'; cp++)
+	  if (*cp == '\r' || *cp == '\n')
+	       *cp = ' ';
+
+     writestring(fd, name);
+     writestring(fd, line);
+     writestring(fd, "\n");
+     free(line);
+}
 
 
 void
@@ -2067,28 +1899,21 @@ GStoLink(GopherObj *gs, int fd, BOOLEAN AddInfo)
      writestring(fd, gtype);
      if (GSisGplus(gs))
 	  writestring(fd, "+");
-     writestring(fd, "\nName=");
-     writestring(fd, GSgetTitle(gs));
-     writestring(fd, "\nPath=");
-     writestring(fd, GSgetPath(gs));
-     writestring(fd, "\nHost=");
-     writestring(fd, GSgetHost(gs));
-     writestring(fd, "\nPort=");
-     snprintf(portnum, sizeof(portnum), "%d", GSgetPort(gs));
-     writestring(fd, portnum);
      writestring(fd, "\n");
+     GSlinkline(fd, "Name=", GSgetTitle(gs));
+     GSlinkline(fd, "Path=", GSgetPath(gs));
+     GSlinkline(fd, "Host=", GSgetHost(gs));
+     snprintf(portnum, sizeof(portnum), "%d", GSgetPort(gs));
+     GSlinkline(fd, "Port=", portnum);
      if (GSisGplus(gs) && GSgplusInited(gs) && AddInfo) {
-	  writestring(fd, "Admin=");
-	  writestring(fd, GSgetAdmin(gs));
-	  writestring(fd, "\nModDate=");
-	  writestring(fd, GSgetModDate(gs));
-	  writestring(fd, "\n");
+	  GSlinkline(fd, "Admin=", GSgetAdmin(gs));
+	  GSlinkline(fd, "ModDate=", GSgetModDate(gs));
      }
 }
 
 
 boolean
-GSisText(GopherObj *gs, char *view)
+GSisText(GopherObj *gs, const char *view)
 {
      if (view == NULL) {
 	  switch (GSgetType(gs)) {
@@ -2105,14 +1930,6 @@ GSisText(GopherObj *gs, char *view)
 	  }
      }
      else {
-	  char viewstowage[64], *cp;
-
-	  strcpy(viewstowage, view);
-	  if ((cp=strchr(viewstowage, ' '))!=NULL) {
-	       *cp = '\0';
-	       view = viewstowage;
-	  }
-
 	  if (strncasecmp(view, "Text",4) == 0 ||
 	      strncasecmp(view, "message/rfc822", 14)==0 ||
 	      strncasecmp(view, "application/postscript", 21)==0 ||
@@ -2130,7 +1947,7 @@ GSisText(GopherObj *gs, char *view)
 
 #ifdef DEBUGGING
 void
-GSplusPrint(GopherObj *gs, char *head)
+GSplusPrint(GopherObj *gs, const char *head)
 {
      int i;
      int oldDebug = DEBUG;

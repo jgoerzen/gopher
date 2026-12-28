@@ -85,14 +85,62 @@
 #include "Malloc.h"
 #include "cso.h"
 
+/*
+ * Get the name of a Lookup field from a line such as "-200:1:name:max 64
+ * Indexed Lookup", which is the text between the last two colons.  This
+ * writes on the line.
+ *
+ * Returns NULL if the line isn't a Lookup field or has no name.
+ */
+
+static char *
+CSOfieldname(char *line)
+{
+     char *cp;
+
+     if (strstr(line, "Lookup") == NULL || (cp = strrchr(line, ':')) == NULL)
+	  return(NULL);
+
+     *cp = '\0';
+     cp = strrchr(line, ':');
+     return((cp == NULL || cp[1] == '\0') ? NULL : cp + 1);
+}
+
+
+/*
+ * Make a query from the user's answers, with one condition for each word
+ */
+
+static void
+CSOquery(String *query, char **fields, char **responses)
+{
+     int  i;
+     char *words, *word;
+
+     STRset(query, "query ");
+
+     for (i = 0; fields[i] != NULL; i++) {
+	  words = STRdupl(responses[i]);
+	  for (word = strtok(words, " "); word != NULL;
+	       word = strtok(NULL, " ")) {
+	       STRcat(query, fields[i]);
+	       STRcat(query, "=");
+	       STRcat(query, word);
+	       STRcat(query, " ");
+	  }
+	  free(words);
+     }
+}
+
+
 void 
 do_cso(GopherStruct *ZeGopher)
 {
      char inputline[1024], *cp;
      int sockfd, len, numfields=0;
-     char *Fields[50];
-     char *Responses[50];
-     char query[512];
+     char **Fields;
+     char **Responses;
+     String *query;
      int i;
      FileIO *sock;
 
@@ -108,42 +156,45 @@ do_cso(GopherStruct *ZeGopher)
      sock = FIOopenfd(sockfd, TRUE);
      
      FIOwritestring(sock, "fields\r\n");
+
+     Fields = (char **) STRalloc(NULL, sizeof(char *));
      
      while (1) {
-	  len = FIOreadline(sock, inputline, 1024);
+	  len = FIOreadline(sock, inputline, sizeof(inputline));
 	  twirl();
 	  if ((len <= 0) || (strncmp(inputline, "200", 3)==0))
 	       break;
 
-	  cp = inputline;
-	  if (strstr(inputline, "Lookup") == NULL)
+	  if ((cp = CSOfieldname(inputline)) == NULL)
 	       continue;
-	  
-	  cp = strrchr(inputline,':');
-	  *cp = '\0';
-	  cp--;
-	  cp = strrchr(inputline, ':') + 1;
+
+	  /* Leave room for the NULL at the end */
+	  Fields = (char **) STRalloc((char *) Fields,
+				      ((size_t) numfields + 2) *
+				      sizeof(char *));
 	  
 	  /*** Put name at the top ***/
 	  if (strcmp(cp, "name") == 0 && numfields != 0) {
 	       Fields[numfields] = Fields[0];
-	       Fields[0] = strdup(cp);
+	       Fields[0] = STRdupl(cp);
 	  }
 	  else
-	       Fields[numfields] = strdup(cp);
+	       Fields[numfields] = STRdupl(cp);
 
-	  Responses[numfields] = (char *) malloc(sizeof(char) * COLS);
-	  *Responses[numfields] = '\0';
-	  *(Responses[numfields]+1) = '\0';
 	  numfields++;
      }
      Fields[numfields] = NULL;
-     Responses[numfields] = NULL;
 
      FIOwritestring(sock, "quit\r\n");
      /** Read the stupid bye message **/
-     FIOreadline(sock, inputline, 1024);
+     FIOreadline(sock, inputline, sizeof(inputline));
      FIOclose(sock);
+
+     Responses = (char **) STRalloc(NULL, ((size_t) numfields + 1) *
+				    sizeof(char *));
+     for (i = 0; i <= numfields; i++)
+	  Responses[i] = NULL;
+     query = STRnew();
 
      /*** Do cso stuff until user presses CTRL-G ***/
      while (1) {
@@ -152,52 +203,44 @@ do_cso(GopherStruct *ZeGopher)
 	  
 	  refresh();
 
-	  if (CURRequest(CursesScreen, GSgetTitle(ZeGopher), Fields, Responses) < 0) {
-
-	       /*** Free the memory that we just allocated ***/
-	       
-	       for (i=0; i<numfields; i++) {
-		    free(Fields[i]);
-		    free(Responses[i]);
-	       }
-	       return;
+	  /* Offer the last answers.  The screen width may have changed. */
+	  for (i=0; i<numfields; i++) {
+	       if ((cp = CURinputline(Responses[i])) == NULL)
+		    break;
+	       free(Responses[i]);
+	       Responses[i] = cp;
 	  }
+	  if (i < numfields) {
+	       CursesErrorMsg("Out of memory");
+	       break;
+	  }
+
+	  if (CURRequest(CursesScreen, GSgetTitle(ZeGopher),
+			 (const char *const *) Fields, Responses) < 0)
+	       break;
      
 	  Draw_Status(Gtxt("Searching...",143));
 	  refresh();
-	  strcpy(query, "query ");
-	  
-	  for (i=0; i<numfields; i++) {
-	       if (*Responses[i] != '\0') {
-		    cp = Responses[i];
-		    do {
-			 len = strcspn(cp, " ");
-			 if (len != 0) {
-			      strcat(query, Fields[i]);
-			      strcat(query, "=");
-			      strncat(query, cp, len);
-			      strcat(query, " ");
-			 }
-			 cp = strchr(cp, ' ');
-			 if (cp != NULL)
-			      cp++;
-		    } while (cp != NULL);
-	       }
-	  }
-	  if (strlen(query) > 6)
-	       GSsetPath(ZeGopher, query);
-	  else {
-	       for (i=0; i<numfields; i++) {
-		    free(Fields[i]);
-		    free(Responses[i]);
-	       }
-	       return;
-	  }
+
+	  CSOquery(query, Fields, Responses);
+	  cp = STRget(query);
+	  if (cp == NULL || strcmp(cp, "query ") == 0)
+	       break;
+	  GSsetPath(ZeGopher, STRget(query));
 	  
 	  refresh();
 	  showfile(ZeGopher);      /* Receive response as a file */
-	  unlink(GSgetLocalFile(ZeGopher));
+	  GSunlinkLocalFile(ZeGopher);
 	  GSsetLocalFile(ZeGopher, NULL);
 	  
-     }	  
+     }
+
+     /*** Free the memory that we just allocated ***/
+     for (i=0; i<numfields; i++) {
+	  free(Fields[i]);
+	  free(Responses[i]);
+     }
+     free(Fields);
+     free(Responses);
+     STRdestroy(query);
 }

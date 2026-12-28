@@ -101,6 +101,7 @@
 #include <stdio.h>
 #include "Malloc.h"  /*** For NULL ***/
 #include "compatible.h"
+#include "BUFcopy.h"
 
 /*** For machines that don't have strstr ***/
 
@@ -183,7 +184,7 @@ char *tempnam(char *dir, char *pfx)
 	
 	newspace = (char *)malloc(strlen(space) + 1);
 	if (newspace != NULL) {
-		strcpy(newspace, space);
+		(void) BUFcopy(newspace, strlen(space) + 1, space);
 	}
 	return newspace;
 }
@@ -200,14 +201,15 @@ char *goph_strdup(char *str)
 
         temp = (char *) malloc(sizeof(char) * len + 1);
 
-        strcpy(temp, str);
+        if (temp != NULL)
+                (void) BUFcopy(temp, (size_t) len + 1, str);
         return(temp);
 }
 #endif
 
 #if !defined(HAVE_TZSET)
 void
-tzset()
+tzset(void)
 {
      ;
 }
@@ -326,15 +328,23 @@ strncasecmp(const char *s1, const char *s2, size_t n)
 #endif
 
 #if defined(NEED_GETDTABLESIZE)
-int getdtablesize()
+#include <sys/time.h>
+#include <sys/resource.h>
+#include <limits.h>
+
+/*
+ * Return the limit on open descriptors (at most INT_MAX), or -1 if
+ * getrlimit() fails.
+ */
+int getdtablesize(void)
 {
      struct rlimit rlp;
-     
-     rlp.rlim_cur = rlp.rlim_max = RLIM_INFINITY;
-     
-     if (getrlimit( RLIMIT_NOFILE, &rlp ) )
+
+     if (getrlimit(RLIMIT_NOFILE, &rlp) != 0)
 	  return(-1);
-     fds = rlp.rlim_cur;
+     if (rlp.rlim_cur == RLIM_INFINITY || rlp.rlim_cur > (rlim_t) INT_MAX)
+	  return(INT_MAX);
+     return((int) rlp.rlim_cur);
 }
 #endif
 
@@ -400,9 +410,12 @@ pid_t waitpid(pid_t pid, int *status, int options)
 
 int strftime(char *buf, int bufsize, char *fmt, struct tm *tm)
 {
-     sprintf(buf, "%4d%02d%02d%02d%02d%02d\n",
-	     tm->tm_year, tm->tm_mon+1,tm->tm_mday,
-	     tm->tm_hour, tm->tm_mon, tm->tm_sec);
+     if (!BUFprintf(buf, bufsize, "%4d%02d%02d%02d%02d%02d\n",
+		    tm->tm_year + 1900, tm->tm_mon+1, tm->tm_mday,
+		    tm->tm_hour, tm->tm_min, tm->tm_sec))
+	  return(0);
+
+     return(strlen(buf));
 }
 
 #endif

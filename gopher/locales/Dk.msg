@@ -1,13 +1,15 @@
-$
+$ codeset=ISO-8859-1
+$set 1
+$ 
 $ This danish translation is made by Arne Vajhøj (ARNE@KO.HHS.DK)
 $ 30/12/94 partly from the swedish translation.
-$
+$ 
 
 $quote "
 
-$
+$ 
 $ Welcome message...
-$
+$ 
 
 1 "Velkommen til Gophers vidunderlige verden!\n\n"
 2 "Gopher har begrænsninger i sit anvendelsesområde og\n"
@@ -20,12 +22,12 @@ $
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "Kan ikke skrive til gophers konfigurations fil!!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 9 "Anvendelse: %s [-sSbDr] [-T type] [-p sti] [-t titel] [vært port]+\n"
 10 "     -s        Sikker modus, brugere uden egen konto\n"
@@ -37,9 +39,9 @@ $
 16 "     -r        Fjernbrugere\n"
 17 "     -D        Fejlfindingsmodus\n"
 
-$
+$ 
 $ Sider help..
-$
+$ 
 
 18 "Bladringshjælp"
 19 "u, ^G, venstre  : Gå tilbage til menu"
@@ -66,9 +68,9 @@ $
 32 "Indstil applikationer for udskrift"
 33 "Definer ny Content-Type"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "Advarsel!!!!!, du forlader nu Internet"
 35 "Gopher programmet og forbinder til en anden vært."
 36 "Hvis du sidder fast så kan du presse ctrl og"
@@ -77,22 +79,22 @@ $
 39 "Forbinder op %.40s, port %d med %s."
 40 "Forbinder op %.40s med %s."
 41 "Anvend kontonavnet \"%.40s\" for at logge ind"
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "Advarsel!!!!!, du forlader nu Internet Gopher"
 43 "klienten og forbinder dig op mod en HTML klient. Anvend"
 44 "klientens hjælp, hvis du ikke kender programmets kommandoer."
 45 "Når du forlader programmet, kommer du tilbage til"
 46 "Internet Gopher klienten."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "Beklager, denne klient understøtter ikke HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "Beklager, kan ikke finde en administartor for dette objekt!"
 
 $ 
@@ -250,9 +252,9 @@ $
 198 "[Hjælp: ^-]  [Fortryd: ^G]"
 199 "[Skift værdier: mellemrume]  [Vis værdier: l]"
 200 "Vælg et punkt"
-$
+$ 
 $ Choose menu..
-$
+$ 
 201 "Form Hjælp"
 202 "^G        : Fortryd"
 203 "Down, ^N  : Flyt til næste valg"
@@ -278,32 +280,32 @@ $
 $ Default language/region gopher+ view til choose
 
 222 "Dk_DK"
-$
+$ 
 $  Multilingual HELP files are now possible
 $                      If CONF.H defines GOPHERHELP_SECURE, make sure you
 $                      have a separate file for secure users' help that
 $                      doesn't document features they're not allowed til use.
 $  For VMS:
-$
+$ 
 223 "GopherP_Dir:gopher_hlp.Dk"
 224 "GopherP_Dir:gopher_hlp_secure.Dk"
-$
+$ 
 $  For Unix:
-$
+$ 
 225 "/usr/local/lib/gopher.hlp.Dk"
 226 "/usr/local/lib/gopher.hlp_secure.Dk"
-$
+$ 
 $ Gripe Enhancements
-$
+$ 
 227 "Beklager,kan ikke sende mail i sikker modus"
 228 "Kan ikke sende mail til nul address..."
 229 "Med hensyn tilfølgende Gopher punkt:\n"
 230 "Til"
 231 "<Sidste linie>"
 
-$
+$ 
 $ A message that asks the User if they speak this language..
-$
+$ 
 
 232 "Taler du dansk?"
 
@@ -312,8 +314,8 @@ $
 235 "    2400bps: %d minutter\n"
 236 "   14400bps: %d minutter\n\n"
 
-$
+$ 
 $ Add til post-sider option list in SecureMode and NoShellMode
-$
+$ 
 237 ", %sD%s for at downloade:"
 238 ", <D> for at downloade:"

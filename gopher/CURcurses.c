@@ -322,7 +322,7 @@
 
 #include <signal.h>
 #ifndef SIG_ERR
-#define SIG_ERR ((void *) -1)
+#define SIG_ERR ((void (*)(int)) -1)
 #endif
 #include "Stdlib.h"
 #include "compatible.h"
@@ -331,22 +331,26 @@
 #include "util.h"
 
 #ifdef VMS
-static int w_getch();
+static int w_getch(WINDOW *win);
 #undef wgetch
 #define wgetch w_getch
-void setterm_pas();
-void resetterm();
-void VMSCURinit(/* CursesObj* */);
-void VMSinit();
-int VMSVersion(/* char *, int */);
-void VMSexit();
-int spawn_DCLprocess();
-unsigned int DCLspawn_exception();
+void setterm_pas(void);
+void resetterm(void);
+void VMSCURinit(CursesObj *cur);
+void VMSinit(void);
+int VMSVersion(char *VerString, int VerLen);
+void VMSexit(void);
+int spawn_DCLprocess(char *command);
+unsigned int DCLspawn_exception(void *sigarr, void *mecharr);
 #endif /* VMS */
 
 #include <curses.h>
 #ifdef HAVE_TERM_H
 #include <term.h>
+#endif
+#ifndef VMS
+#include <sys/ioctl.h>
+#include <termios.h>
 #endif
 
 #ifdef CTRLCPROMPTS
@@ -372,7 +376,7 @@ unsigned int DCLspawn_exception();
  * Do we use wordwrap?
  */
 
-boolean wordwrap = 0;
+static boolean wordwrap = 0;
 
 
 /*
@@ -384,7 +388,7 @@ CURnew(void)
 {
      CursesObj *cur;
 
-     cur = (CursesObj *) malloc(sizeof(CursesObj));
+     cur = (CursesObj *) STRalloc(NULL, sizeof(CursesObj));
 
      cur->Screen       = NULL;
      cur->Termtype     = STRnew();
@@ -396,13 +400,55 @@ CURnew(void)
      cur->canUseACS    = FALSE;
      cur->inCurses     = FALSE;
      cur->sigtstp      = SIG_ERR;
-     cur->sigwinch     = SIG_ERR;
+     cur->resized      = FALSE;
 
      CURinit(cur);
      
      return(cur);
 
 }
+
+
+#ifndef VMS
+/*
+ * Turn curses' own SIGWINCH handler on or off.  initscr() installs it if the
+ * action for SIGWINCH is SIG_DFL, and it makes wgetch() change LINES and COLS
+ * and return KEY_RESIZE.
+ *
+ * The handler interrupts system calls, so we only leave it on while
+ * CURwgetch() waits for a key; otherwise a resize would kill a transfer.  If
+ * the size changed in the meantime, send ourselves the signal when we turn it
+ * back on.
+ */
+
+static void
+CURcatchresize(boolean enable)
+{
+#if defined(SIGWINCH) && defined(TIOCGWINSZ) && defined(KEY_RESIZE)
+     static struct sigaction handler;
+     static struct winsize   oldsize;
+     static boolean          saved = FALSE;
+     struct sigaction        ignore;
+     struct winsize          newsize;
+
+     if (!enable && !saved) {
+	  memset(&ignore, 0, sizeof(ignore));
+	  ignore.sa_handler = SIG_DFL;
+	  sigemptyset(&ignore.sa_mask);
+	  memset(&oldsize, 0, sizeof(oldsize));
+	  (void) ioctl(0, TIOCGWINSZ, (char *) &oldsize);
+	  saved = (sigaction(SIGWINCH, &ignore, &handler) == 0);
+     } else if (enable && saved) {
+	  saved = FALSE;
+	  (void) sigaction(SIGWINCH, &handler, NULL);
+	  if (ioctl(0, TIOCGWINSZ, (char *) &newsize) == 0 &&
+	      (newsize.ws_row != oldsize.ws_row ||
+	       newsize.ws_col != oldsize.ws_col))
+	       (void) raise(SIGWINCH);
+     }
+#endif
+}
+#endif /* not VMS */
 
 
 /*
@@ -460,6 +506,7 @@ CURinit(CursesObj *cur)
 	  cur->canUseACS = TRUE;
 
      CURsetScreen(cur,initscr());
+     CURcatchresize(FALSE);
 #endif
      cur->inCurses = FALSE;
 
@@ -472,7 +519,7 @@ CURinit(CursesObj *cur)
  * Most systems don't do it right..
  */
 
-static char *CURgraphicChars[] = {
+static const char *const CURgraphicChars[] = {
      "vtxxx",  "qxlkmjwvtun",
      "xterm",  "qxlkmjwvtun",
      "z29",    "aqfcedsuvtb",
@@ -501,20 +548,25 @@ CURsetGraphicsChars(CursesObj *cur, char *termtype)
      /** use ALTCHARSET if termcap or terminfo knows how **/
      if (cur->canUseACS) {
 
-	  char *term, *chars;
-	  char termname[20];
+	  const char *term;
+#ifndef ACS_BSSB
+	  const char *chars;
+#endif
+	  const char *termname = termtype;
 	  int count=0;
-
-	  strcpy(termname, termtype);
 
 	  /** VT100 terminals and above support alternate character set **/
 	  if (strncasecmp(termname, "vt1", 3) == 0 ||
 	      strncasecmp(termname, "vt2", 3) == 0 ||
 	      strncasecmp(termname, "vt3", 3) == 0)
-	       strcpy(termname, "vtxxx");  /* name in CURgraphicChars[] */
+	       termname = "vtxxx";  /* name in CURgraphicChars[] */
 
 	  while ((term = CURgraphicChars[count++]) != NULL) {
+#ifdef ACS_BSSB
+	       count++;
+#else
 	       chars = CURgraphicChars[count++];
+#endif
 	       if (strcmp(termname, term) == 0) {
 #ifdef ACS_BSSB
 		    cur->Box_hline  = ACS_HLINE;
@@ -529,17 +581,17 @@ CURsetGraphicsChars(CursesObj *cur, char *termtype)
 		    cur->Box_rt     = ACS_RTEE;
 		    cur->Box_ct     = ACS_PLUS;
 #else /* ACS_BSSB */
-		    cur->Box_hline  = A_ALTCHARSET|chars[0];
-		    cur->Box_vline  = A_ALTCHARSET|chars[1];
-		    cur->Box_ul     = A_ALTCHARSET|chars[2];
-		    cur->Box_ur     = A_ALTCHARSET|chars[3];
-		    cur->Box_ll     = A_ALTCHARSET|chars[4];
-		    cur->Box_lr     = A_ALTCHARSET|chars[5];
-		    cur->Box_tt     = A_ALTCHARSET|chars[6];
-		    cur->Box_bt     = A_ALTCHARSET|chars[7];
-		    cur->Box_lt     = A_ALTCHARSET|chars[8];
-		    cur->Box_rt     = A_ALTCHARSET|chars[9];
-		    cur->Box_ct     = A_ALTCHARSET|chars[10];
+		    cur->Box_hline  = A_ALTCHARSET|(unsigned char) chars[0];
+		    cur->Box_vline  = A_ALTCHARSET|(unsigned char) chars[1];
+		    cur->Box_ul     = A_ALTCHARSET|(unsigned char) chars[2];
+		    cur->Box_ur     = A_ALTCHARSET|(unsigned char) chars[3];
+		    cur->Box_ll     = A_ALTCHARSET|(unsigned char) chars[4];
+		    cur->Box_lr     = A_ALTCHARSET|(unsigned char) chars[5];
+		    cur->Box_tt     = A_ALTCHARSET|(unsigned char) chars[6];
+		    cur->Box_bt     = A_ALTCHARSET|(unsigned char) chars[7];
+		    cur->Box_lt     = A_ALTCHARSET|(unsigned char) chars[8];
+		    cur->Box_rt     = A_ALTCHARSET|(unsigned char) chars[9];
+		    cur->Box_ct     = A_ALTCHARSET|(unsigned char) chars[10];
 #endif /* ACS_BSSB */
 
 	       }
@@ -573,10 +625,6 @@ CURenter(CursesObj *cur)
 
      CURwenter(cur,stdscr);
 
-#ifdef SIGWINCH
-     if (cur->sigwinch != SIG_ERR)
-	  signal(SIGWINCH, cur->sigwinch);
-#endif
 #ifdef SIGTSTP
      if (cur->sigtstp != SIG_ERR)
 	  signal(SIGTSTP, cur->sigtstp);
@@ -634,11 +682,6 @@ CURexit(CursesObj *cur)
  
      cur->sigtstp = signal(SIGTSTP, SIG_DFL);
 #endif
-
-#ifdef SIGWINCH
-     cur->sigwinch = signal(SIGWINCH, SIG_DFL);
-#endif
-
 }
 
 
@@ -662,38 +705,43 @@ CURoutchar(int c)
  */
 void CURrightline(CursesObj *cur, char *theline, int yval)
 {
-     mvaddstr(yval, (COLS - strlen(theline) -1), theline);
+     mvaddstr(yval, (COLS - (int) strlen(theline) -1), theline);
 }
 
 
 
 
 /*
- * Centerline, uses curses routines to center a line.
+ * Centerline, uses curses routines to center a line.  If it's too wide for
+ * the window, show the start of it and three dots.
  */
-void CURcenterline(CursesObj *cur, WINDOW *win, char *theline, int yval, int windowidth, boolean bright)
+void CURcenterline(CursesObj *cur, WINDOW *win, const char *theline,
+		   int yval, int windowidth, boolean bright)
 {
-     char TrimmedLine[256];
-
-     strcpy(TrimmedLine, theline);
+     char   *TrimmedLine = NULL;
+     size_t width = (size_t) max(windowidth, 0);
 
      /** Make sure theline fits in the window **/
-     if (strlen(theline) > windowidth) {
-	  TrimmedLine[windowidth-3] = '.';
-	  TrimmedLine[windowidth-2] = '.';
-	  TrimmedLine[windowidth-1] = '.';
-	  TrimmedLine[windowidth] = '\0';
+     if (strlen(theline) > width) {
+	  TrimmedLine = (char *) malloc(width + 1);
+	  if (TrimmedLine == NULL)
+	       return;
+	  snprintf(TrimmedLine, width + 1, "%.*s...",
+		   max(windowidth - 3, 0), theline);
+	  theline = TrimmedLine;
      }
 
-     wmove(win, yval, (windowidth - strlen(TrimmedLine))/2);
+     wmove(win, yval, (int) (width - strlen(theline))/2);
 
      if (bright)
 	  wstandout(win);
 
-     waddstr(win, TrimmedLine);
+     waddstr(win, theline);
 
      if (bright)
 	  wstandend(win);
+
+     free(TrimmedLine);
 }
 
 
@@ -719,7 +767,7 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
 	  if (hidden)
 	       waddch(win, '*');
 	  else
-	       waddch(win, inputline[pointer]);
+	       waddch(win, (unsigned char) inputline[pointer]);
 	  pointer ++;
 	  curpointer ++;
      }
@@ -755,7 +803,7 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
 			      if (hidden)
 				   waddch(win, '*');
 			      else
-				   waddch(win, *cp);
+				   waddch(win, (unsigned char) *cp);
 			 }
 		    }
 		    *cp = '\0';
@@ -768,6 +816,14 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
 		    wrefresh(win);
 	       }
 	       break;
+
+#ifdef KEY_RESIZE
+	  case KEY_RESIZE:
+	       /* Only stdscr gets here, and the caller redraws it when the
+		  user is done with the line. */
+	       wrefresh(win);
+	       break;
+#endif
 
 	  case '\001':  /*** ^A go to beginning of line ***/
 	       getyx(win, y, x);
@@ -847,16 +903,16 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
 
 	       else if (ch < 256 && isprint(ch)) {
 
-		    inputline[curpointer++] = ch;
+		    inputline[curpointer++] = (char) ch;
 
 		    if (curpointer > pointer) {
 			 pointer = curpointer;
-			 inputline[curpointer+1] = '\0';
+			 inputline[curpointer] = '\0';
 		    }
 		    if (hidden)
 			 waddch(win, '*');
 		    else
-			 waddch(win, ch);
+			 waddch(win, (chtype) ch);
 		    wrefresh(win);
 	       }
 	       else {
@@ -872,26 +928,31 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
  * This stuff is stolen and modified from hytelnet  Thanks Earl!
  */
 
-int
-CURwgetch(CursesObj *cur, WINDOW *window)
+static int
+CURwaitkey(CursesObj *cur, WINDOW *window)
 {
      int a, b, c;
 
      if (ControlCpressed) {
 	  return ('\007');  /** Control-C cancels us **/
      }
-     
-     if (signal(SIGINT, controlcJmp) == SIG_ERR)
-	  perror("signal died:\n"), exit(-1);
-     
-     if (setjmp(Jmpenv)) {
+
+#ifdef KEY_RESIZE
+     if (cur->resized && window == stdscr) {
+	  cur->resized = FALSE;
+	  return(KEY_RESIZE);
+     }
+#endif
+
+     if (CTRLCsetjmp(Jmpenv)) {
 	  /* Note controlcJmp will reprime controlc and set flag*/
-	  Debug("interruptable_wgetch triggered\r\n",NULL);
+	  Debugmsg("interruptable_wgetch triggered\r\n");
 	  ControlCpressed = FALSE;	/* Deal with return code, not flag*/
 	  return('\007');
      }
+     if (signal(SIGINT, controlcJmp) == SIG_ERR)
+	  perror("signal died:\n"), exit(-1);
 
-     
      while (1) {
 
 	  c = wgetch(window);
@@ -902,6 +963,20 @@ CURwgetch(CursesObj *cur, WINDOW *window)
 	  case -1:  /* error usually means connection was closed.. */
 	       CleanupandExit(-1);
 	       break;
+
+#ifdef KEY_RESIZE
+	  case KEY_RESIZE:
+	       /* The caller redraws stdscr.  Other windows keep their size,
+		  and we return KEY_RESIZE on the next call for stdscr. */
+	       if (window == stdscr)
+		    return(KEY_RESIZE);
+	       cur->resized = TRUE;
+	       touchwin(stdscr);
+	       wnoutrefresh(stdscr);
+	       touchwin(window);
+	       wrefresh(window);
+	       break;
+#endif
 
 	  case 12:  /* ^L */
 	  case 18:  /* ^R */
@@ -952,7 +1027,8 @@ CURwgetch(CursesObj *cur, WINDOW *window)
 			    c = KEY_ENTER;
 			break;
 		    }
-	       
+		    break;
+
 	       case '5':                       /* vt 200 prev. screen */
 		    if (b == '[' && wgetch(window) == '~')
 			c = KEY_PPAGE;
@@ -963,7 +1039,7 @@ CURwgetch(CursesObj *cur, WINDOW *window)
 		    break;
 	       }
 	       /* fall through to default to reassign certain keys */
-
+	       G_FALLTHROUGH;
 	  default:
 	       
 	  /* The many forms of the return key... */
@@ -981,6 +1057,26 @@ CURwgetch(CursesObj *cur, WINDOW *window)
      }  /* while(1) */
 }
 
+/*
+ * Wait for a key in window and return its code, or KEY_RESIZE if the terminal
+ * size changed and window is stdscr.
+ */
+
+int
+CURwgetch(CursesObj *cur, WINDOW *window)
+{
+     int c;
+
+#ifndef VMS
+     CURcatchresize(TRUE);
+#endif
+     c = CURwaitkey(cur, window);
+#ifndef VMS
+     CURcatchresize(FALSE);
+#endif
+     return(c);
+}
+
 int
 CURgetch(CursesObj *cur)
 {
@@ -988,17 +1084,30 @@ CURgetch(CursesObj *cur)
 }  
 
 /*
- * Resets the screen when a size change has happened
+ * Make a buffer for CURGetOneOption(), CURRequest(), or CURrequester() that
+ * holds a copy of text and has room for a screen line.  Get a new one for
+ * each use, since the screen can grow.
+ *
+ * Returns NULL if there is no memory.  The caller frees the buffer.
  */
 
-void
-CURresize(CursesObj *cur)
+char *
+CURinputline(const char *text)
 {
-     if (cur->inCurses) {
-	  CURexit(cur);
-	  CURenter(cur);
-     }
+     char   *line;
+     size_t size = max((size_t) COLS, 256);
+
+     if (text == NULL)
+	  text = "";
+
+     size = max(size, strlen(text)) + 2;
+
+     if ((line = (char *) malloc(size)) != NULL)
+	  snprintf(line, size, "%s", text);
+
+     return(line);
 }
+
 
 /*
  * Get one option displays a message, and gets a response
@@ -1010,7 +1119,8 @@ CURresize(CursesObj *cur)
  */
 
 int
-CURGetOneOption(CursesObj *cur, char *Title, char *OptionName, char *Response)
+CURGetOneOption(CursesObj *cur, const char *Title, const char *OptionName,
+		char *Response)
 {
      int i;
      Requestitem *items[2], item;
@@ -1033,7 +1143,7 @@ CURGetOneOption(CursesObj *cur, char *Title, char *OptionName, char *Response)
  * garsh darn terminal is just too gadblam slow :-)
  */
 int
-CUROldGetOneOption(CursesObj *cur, char *OptionName, char *Response)
+CUROldGetOneOption(CursesObj *cur, const char *OptionName, char *Response)
 {
      int i;
      
@@ -1042,7 +1152,7 @@ CUROldGetOneOption(CursesObj *cur, char *OptionName, char *Response)
      addstr("    ");
      standend();
      clrtoeol();
-     move(LINES-1, strlen(OptionName));
+     move(LINES-1, (int) strlen(OptionName));
      
      refresh();
      i = CURwgetstr(cur, stdscr, Response, 4, FALSE);
@@ -1057,7 +1167,7 @@ CUROldGetOneOption(CursesObj *cur, char *OptionName, char *Response)
  */
 
 void
-CURgetYesorNo(CursesObj *cur, char *OptionName, char *Response)
+CURgetYesorNo(CursesObj *cur, const char *OptionName, char *Response)
 {
      int c;
      int posx, posy;
@@ -1112,6 +1222,20 @@ CURgetYesorNo(CursesObj *cur, char *OptionName, char *Response)
      }
 }
 	  
+/*
+ * Throw away any keys typed ahead
+ */
+
+void
+CURdiscardInput(void)
+{
+#ifdef VMS
+     fflush(stdin);
+#else
+     (void) tcflush(0, TCIFLUSH);
+#endif
+}
+
 void 
 CURBeep(CursesObj *cur)
 {
@@ -1153,7 +1277,7 @@ CURbox(CursesObj *cur, WINDOW *win, int height, int width)
 
 
 void
-CURbutton(CursesObj *cur, WINDOW *win, char *Label, boolean bright)
+CURbutton(CursesObj *cur, WINDOW *win, const char *Label, boolean bright)
 {
 /*     wboldout(win);*/
 
@@ -1173,7 +1297,7 @@ CURbutton(CursesObj *cur, WINDOW *win, char *Label, boolean bright)
 
 
 int
-CURDialog(CursesObj *cur, char *Wintitle, char **Message)
+CURDialog(CursesObj *cur, const char *Wintitle, const char *const *Message)
 {
      int i;
      int messheight=0;
@@ -1182,14 +1306,16 @@ CURDialog(CursesObj *cur, char *Wintitle, char **Message)
      int winwidth;
 
      while (Message[messheight] != NULL) {
-	  if (strlen(Message[messheight]) > messlength)
-	      messlength = strlen(Message[messheight]);
+	  if ((int) strlen(Message[messheight]) > messlength)
+	      messlength = (int) strlen(Message[messheight]);
 	  messheight++;
      }
 
      winwidth = max(31, messlength+6);
-     winwidth = max(winwidth, strlen(Wintitle)+6);
-     winwidth = min(winwidth, COLS-2);
+     winwidth = max(winwidth, (int) strlen(Wintitle)+6);
+     winwidth = max(min(winwidth, COLS-2), 1);
+     /* Cut a longer line to fit the window, with a margin of 3 columns */
+     messlength = min(messlength, max(winwidth - 6, 0));
 
      tempwin = newwin(5+messheight, winwidth, (LINES-(5+messheight))/2,
      			(COLS-winwidth)/2);
@@ -1202,13 +1328,13 @@ CURDialog(CursesObj *cur, char *Wintitle, char **Message)
 
      /** Add the message **/
      for (i=0; i<messheight; i++) {
-	  int len = strlen(Message[i]), j;
+	  int len = (int) strlen(Message[i]), j;
 
           wmove(tempwin, 2+i,(winwidth - messlength)/2);
 
 	  if (len > messlength) {
 	       for (j=0; j < messlength; j++)
-		    waddch(tempwin, Message[i][j]);
+		    waddch(tempwin, (unsigned char) Message[i][j]);
 	  }
 	  else
 	       waddstr(tempwin, Message[i]);
@@ -1241,7 +1367,8 @@ CURDialog(CursesObj *cur, char *Wintitle, char **Message)
 }
 
 int
-CURRequest(CursesObj *cur, char *Wintitle, char **Prompts, char **Stowages)
+CURRequest(CursesObj *cur, const char *Wintitle, const char *const *Prompts,
+	   char **Stowages)
 {
      Requestitem **items;
      int i, choice, numprompts = 0;
@@ -1249,10 +1376,11 @@ CURRequest(CursesObj *cur, char *Wintitle, char **Prompts, char **Stowages)
      while (Prompts[numprompts] != NULL)
 	  numprompts++;
 
-     items = (Requestitem **) malloc(sizeof(Requestitem *) * (numprompts+1));
+     items = (Requestitem **) STRalloc(NULL, sizeof(Requestitem *) *
+				       ((size_t) numprompts + 1));
 
      for (i = 0; i < numprompts; i++) {
-	  items[i] = (Requestitem*) malloc(sizeof(Requestitem));
+	  items[i] = (Requestitem*) STRalloc(NULL, sizeof(Requestitem));
 	  items[i]->prompt  = Prompts[i];
 	  items[i]->stowage = Stowages[i];
 
@@ -1274,13 +1402,58 @@ CURRequest(CursesObj *cur, char *Wintitle, char **Prompts, char **Stowages)
      return(choice);
 }
 
+/*
+ * Find the next field that isn't a label, going forward (step 1) or backward
+ * (step -1) from field and wrapping around at the ends.
+ *
+ * Returns 0 if there are only labels.
+ */
+
+static int
+CURnextfield(Requestitem **items, int numfields, int field, int step)
+{
+     int i;
+
+     for (i = 0; i < numfields; i++) {
+	  if (field < 0)
+	       field = numfields - 1;
+	  else if (field >= numfields)
+	       field = 0;
+
+	  if (items[field]->thing != CUR_LABEL)
+	       return(field);
+
+	  field += step;
+     }
+     return(0);
+}
+
+
+/*
+ * Scroll a form as far as needed to show a field
+ */
+
+static void
+CURshowfield(int field, int perpage, int *top, int *bottom)
+{
+     if (field < *top) {
+	  *top    = field;
+	  *bottom = field + perpage - 1;
+     }
+     else if (field > *bottom) {
+	  *top    = field - perpage + 1;
+	  *bottom = field;
+     }
+}
+
+
 /* 
  * CURrequester takes an array of requestitems and does the right
  * things with it..  
  */
 
 int
-CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
+CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 {
      int         BottomField;
      int         ch;
@@ -1296,11 +1469,12 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
      int         TopField;
      int         WinLines;
      int         WinWidth = COLS - 1;
-     static char **RequestHelp = NULL;
+     boolean     editable = FALSE;
+     static const char **RequestHelp = NULL;
      
 
      if (RequestHelp == NULL) {
-	  RequestHelp = (char**) malloc(sizeof(char*) * 8);
+	  RequestHelp = (const char **) STRalloc(NULL, sizeof(char *) * 8);
 	  RequestHelp[0] = Gtxt(HELPCANCEL,190);
 	  RequestHelp[1] = Gtxt("Tab, ^N : Move to next field",192);
 	  RequestHelp[2] = Gtxt("^P      : Move to previous field",193);
@@ -1316,8 +1490,10 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 
 	  /*** Skip non editable prompts ***/
 	  if (curitem->thing != CUR_LABEL) {
-	       if (curitem->prompt && strlen(curitem->prompt) > maxpromptwidth)
-		    maxpromptwidth = strlen(curitem->prompt);
+	       editable = TRUE;
+	       if (curitem->prompt &&
+		   (int) strlen(curitem->prompt) > maxpromptwidth)
+		    maxpromptwidth = (int) strlen(curitem->prompt);
 	  } else {
 	       if (currentfield == numprompts-1)
 		    currentfield++;
@@ -1328,8 +1504,11 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
      if (numprompts == 0)
 	  return(-1);
 
+     if (!editable)
+	  currentfield = 0;
+
      TopField = 0;     
-     FieldsPerPage = min(numprompts, LINES - 5); 
+     FieldsPerPage = min(numprompts, max(LINES - 5, 1)); 
      BottomField = min(TopField + FieldsPerPage, numprompts) - 1;
 
      /** If only one prompt, offer an entire line for input **/
@@ -1343,7 +1522,10 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
      }
 
      /*** Create the new window ***/
-     tempwin = newwin(WinLines, WinWidth, (LINES - WinLines) / 2, 0);
+     tempwin = newwin(min(WinLines, LINES), WinWidth,
+		      max((LINES - WinLines) / 2, 0), 0);
+     if (tempwin == NULL)
+	  return(-1);
      CURwenter(cur, tempwin);
      CURbox(cur, tempwin, WinLines, WinWidth);
      
@@ -1375,7 +1557,7 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                waddstr(tempwin, items[0]->prompt);
 
 	       /** Trim the stowage if necessary **/
-	       if ((j = strlen(items[0]->stowage)) > maxlength)
+	       if ((j = (int) strlen(items[0]->stowage)) > maxlength)
 	            while (j > maxlength)
 	                 (items[0])->stowage[--j] = '\0';
 
@@ -1383,7 +1565,7 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 	       wmove(tempwin, 4, 2);
 	       wstandout(tempwin);
 	       waddstr(tempwin, items[0]->stowage);
-	       for (j=strlen(items[0]->stowage)+2; j < WinWidth-2; j++)
+	       for (j=(int) strlen(items[0]->stowage)+2; j < WinWidth-2; j++)
 	            waddch(tempwin, ' ');
 	       wstandend(tempwin);
           }
@@ -1395,7 +1577,7 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 			 
 			 waddstr(tempwin, items[k]->prompt);
 	  
-			 for (j = WinWidth-strlen(items[k]->prompt)-4; j>0;j--)
+			 for (j = WinWidth-(int) strlen(items[k]->prompt)-4; j>0;j--)
 			      waddch(tempwin, ' ');
 		    }
 
@@ -1412,11 +1594,10 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 		         break;
 			 
 		    case CUR_ASKL:
-			 wordwrap = TRUE;
 			 wmove(tempwin, 2 + i, 2);
 	                 wstandout(tempwin);
 			 waddstr(tempwin, items[k]->stowage);
-			 for (j = WinWidth - strlen(items[k]->stowage) - 4
+			 for (j = WinWidth - (int) strlen(items[k]->stowage) - 4
 			      ; j > 0; j--)
 		              waddch(tempwin, ' ');
 
@@ -1426,12 +1607,11 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 	            default:
 	                 /** Add the black space for the stowage, **/
 	                 /** and the stowage, if it exists        **/
-			 wordwrap = FALSE;
 	                 wmove(tempwin, 2 + i, maxpromptwidth + 4);
 	                 wstandout(tempwin);
 
 	                 if (items[k]->thing == CUR_PASSWD)
-			      for (j = strlen(items[k]->stowage); j > 0; j--)
+			      for (j = (int) strlen(items[k]->stowage); j > 0; j--)
 			           waddch(tempwin, '*');
 	                 else if (items[k]->stowage)
 		              waddstr(tempwin, items[k]->stowage);
@@ -1439,7 +1619,7 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 
 
 			 for (j = WinWidth - 
-			      (items[k]->stowage ? strlen(items[k]->stowage):0)
+			      (items[k]->stowage ? (int) strlen(items[k]->stowage):0)
 			      - maxpromptwidth - 6; j > 0; j--)
 		              waddch(tempwin, ' ');
 
@@ -1459,21 +1639,44 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 
 	  wrefresh(tempwin);
 
-	  if (items[currentfield]->thing == CUR_CHOICE) {
+	  if (!editable) {
+	       /* Nothing but labels, so show the next page, or accept. */
+	       ch = CURwgetch(cur, tempwin);
+
+	       if (ch == '\007' || ch == -1 || ch == '\n' || ch == '\030') {
+		    delwin(tempwin);
+		    return((ch == '\n' || ch == '\030') ? 0 : -1);
+	       }
+
+	       TopField = (BottomField >= numprompts - 1) ? 0 :
+		    min(TopField + FieldsPerPage, numprompts - FieldsPerPage);
+	       BottomField  = min(TopField + FieldsPerPage, numprompts) - 1;
+	       currentfield = TopField;
+	       continue;
+	  }
+
+	  wordwrap = (items[currentfield]->thing == CUR_ASKL);
+
+	  if (currentfield < TopField || currentfield > BottomField) {
+	       /* A page of labels hides the field, so only read a command */
+	       wordwrap = FALSE;
+	       ch = CURwgetch(cur, tempwin);
+	  }
+	  else if (items[currentfield]->thing == CUR_CHOICE) {
 	       int choice = items[currentfield]->chooseitem;
 	       boolean done = FALSE;
 
 	       wmove(tempwin, 2 + currentfield - TopField, maxpromptwidth +
-		    strlen(items[currentfield]->choices[choice]) + 4);
+		    (int) strlen(items[currentfield]->choices[choice]) + 4);
 	       
 	       wrefresh(tempwin);
 
-	       while (!done) {
+	       do {
 		    ch = CURwgetch(cur, tempwin);
 
 		    wmove(tempwin, 2 + currentfield - TopField, 
                          maxpromptwidth + 4);
-		    for (i=strlen(items[currentfield]->choices[choice]);
+		    for (i=(int) strlen(items[currentfield]->choices[choice]);
 			 i>0; i--)
 			 waddch(tempwin, ' ');
 
@@ -1505,13 +1708,13 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 		    waddstr(tempwin, items[currentfield]->choices[choice]);
 		    items[currentfield]->chooseitem = choice;
 		    wrefresh(tempwin);
-	       }
+	       } while (!done);
 	  } 
           else {
 	       int zemax = maxlength;
 
 	       if (items[currentfield]->thing == CUR_ASKL)
-		    zemax = COLS - 6;
+		    zemax = WinWidth - 5;
 		    
 	       ch = CURwgetstr(cur,tempwin,items[currentfield]->stowage,
                     zemax, items[currentfield]->thing == CUR_PASSWD);
@@ -1545,6 +1748,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                          BottomField++;
                     }
 	       } while (items[currentfield]->thing == CUR_LABEL);
+	       CURshowfield(currentfield, FieldsPerPage, &TopField,
+			    &BottomField);
 	       break;
 
           case '\020':
@@ -1561,6 +1766,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                          BottomField--;
                     }
                } while (items[currentfield]->thing == CUR_LABEL);
+               CURshowfield(currentfield, FieldsPerPage, &TopField,
+			    &BottomField);
                break;
 
           case KEY_DOWN:
@@ -1578,8 +1785,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                         BottomField = min(TopField + FieldsPerPage,
                                           numprompts) - 1;
                         currentfield = TopField;
-                        while (items[currentfield]->thing == CUR_LABEL)
-                             currentfield++;
+                        currentfield = CURnextfield(items, numprompts,
+                        			currentfield, 1);
                     }
                     else if (items[BottomField]->thing != CUR_LABEL)
                         currentfield = BottomField;
@@ -1600,8 +1807,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                               BottomField = min(TopField + FieldsPerPage,
                                                 numprompts) - 1;
                               currentfield = TopField;
-                              while (items[currentfield]->thing == CUR_LABEL)
-                                   currentfield++;
+                              currentfield = CURnextfield(items, numprompts,
+                              			currentfield, 1);
                          }
                          else if (items[BottomField]->thing != CUR_LABEL)
                               currentfield = BottomField;
@@ -1623,8 +1830,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                         TopField = max(0, numprompts - FieldsPerPage);
                         BottomField = numprompts - 1;
                         currentfield = BottomField;
-                        while (items[currentfield]->thing == CUR_LABEL)
-                             currentfield--;
+                        currentfield = CURnextfield(items, numprompts,
+                        			currentfield, -1);
                     }
                     else if (items[TopField]->thing != CUR_LABEL)
                         currentfield = TopField;
@@ -1644,8 +1851,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                               TopField = max(0, numprompts - FieldsPerPage);
                               BottomField = numprompts - 1;
                               currentfield = BottomField;
-                              while (items[currentfield]->thing == CUR_LABEL)
-                                   currentfield--;
+                              currentfield = CURnextfield(items, numprompts,
+                              			currentfield, -1);
                          }
                          else if (items[TopField]->thing != CUR_LABEL)
                               currentfield = TopField;
@@ -1658,8 +1865,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                /*** Move down a page ***/
                if (BottomField == numprompts - 1) {
                     currentfield = BottomField;
-                    while (items[currentfield]->thing == CUR_LABEL)
-                         currentfield--;
+                    currentfield = CURnextfield(items, numprompts,
+                    			currentfield, -1);
                }
                else {
                     BottomField = min(BottomField + FieldsPerPage, 
@@ -1667,8 +1874,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                     TopField = max(0, BottomField - FieldsPerPage + 1);
                     if (currentfield < TopField) {
                          currentfield = TopField;
-                         while (items[currentfield]->thing == CUR_LABEL)
-                              currentfield++;
+                         currentfield = CURnextfield(items, numprompts,
+                         			currentfield, 1);
                     }
                }
                break;
@@ -1678,16 +1885,16 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
                /*** Move up a page ***/
                if (TopField == 0) {
                     currentfield = 0;
-                    while (items[currentfield]->thing == CUR_LABEL)
-                         currentfield++;
+                    currentfield = CURnextfield(items, numprompts,
+                    			currentfield, 1);
                }
                else {
                     TopField = max(0, TopField - FieldsPerPage + 1);
                     BottomField = min(TopField + FieldsPerPage, numprompts) - 1;
                     if (currentfield > BottomField) {
                          currentfield = BottomField;
-                         while (items[currentfield]->thing == CUR_LABEL)
-                              currentfield--;
+                         currentfield = CURnextfield(items, numprompts,
+                         			currentfield, -1);
                     }
                }
                break;
@@ -1713,7 +1920,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 	       return(0);
 
           default:
-	       if (wordwrap) {
+	       /* A printable character that didn't fit on the line */
+	       if (wordwrap && ch >= 0 && ch < 256 && isprint(ch)) {
 		    char *p;
 		    if ( currentfield == numprompts-1){
 			 CURBeep(cur);
@@ -1729,21 +1937,21 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 		    p=strrchr(items[currentfield]->stowage,' ');
 
 		    /* copy rest of string to next line */
-		    if ( p != NULL ) {
-			 char addit[2];
-			 *addit = ch;
-			 *(addit+1) = '\0';
-			 strcat(p+1, addit);
+		    if ( p == NULL )
+			 (void) BUFprintf(items[currentfield+1]->stowage,
+					  (size_t) WinWidth, "%c", ch);
+		    else {
+			 /* Each field has room for WinWidth bytes. */
+			 (void) BUFprintf(items[currentfield+1]->stowage,
+					  (size_t) WinWidth, "%s%c", p+1, ch);
 
-			 strcpy(items[currentfield+1]->stowage,p+1);
-			 
 			 /* now blank out those characters */
 			 *p='\0';
 			 wmove(tempwin, 2 + currentfield - TopField, 2); 
 			 wstandout(tempwin);
 			 waddstr(tempwin, items[currentfield]->stowage);
-			 for (j=strlen(items[currentfield]->stowage)+
-			      maxpromptwidth+4; j < COLS-6; j++)
+			 for (j=(int) strlen(items[currentfield]->stowage)+
+			      maxpromptwidth+4; j < WinWidth-5; j++)
 			      waddch(tempwin, ' ');
 			 wstandend(tempwin);
 		    }
@@ -1772,7 +1980,8 @@ CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items)
 
 
 int
-CURChoice(CursesObj *cur, char *WinTitle, char **Choices, char *Prompt, int DefaultChoice)
+CURChoice(CursesObj *cur, const char *WinTitle, const char *const *Choices,
+	  const char *Prompt, int DefaultChoice)
 {
      int    BottomChoice;
      int    ch;
@@ -1784,17 +1993,18 @@ CURChoice(CursesObj *cur, char *WinTitle, char **Choices, char *Prompt, int Defa
      char   InBuf[3];
      int    j;
      int    k;
+     const char *Marker = Gtxt(" (default)",212);
+     int    MarkerWidth = (int) strlen(Marker);
      int    MaxChoiceWidth = 0;
      int    NumChoices = 0;
-     int    NumPages;
      WINDOW *TempWin;
      int    TopChoice;
      int    WinLines;
      int    WinWidth;
-     static char ** ChoiceHelp = NULL;
+     static const char **ChoiceHelp = NULL;
 
      if (ChoiceHelp == NULL) {
-	  ChoiceHelp = (char**) malloc(sizeof(char*) * 10);
+	  ChoiceHelp = (const char **) STRalloc(NULL, sizeof(char *) * 10);
 	  ChoiceHelp[0] = Gtxt(HELP2CANCEL,202);
 	  ChoiceHelp[1] = Gtxt("Down, ^N  : Move to next choice",203);
 	  ChoiceHelp[2] = Gtxt("Up, ^P    : Move to previous choice",204);
@@ -1818,8 +2028,7 @@ CURChoice(CursesObj *cur, char *WinTitle, char **Choices, char *Prompt, int Defa
           return(-1);
      }
 
-     ChoicesPerPage = min(NumChoices, LINES - 6);
-     NumPages = NumChoices / ChoicesPerPage + 1;
+     ChoicesPerPage = min(NumChoices, max(LINES - 6, 1));
      WinLines = ChoicesPerPage + 6;
 
      CurrentChoice = (DefaultChoice > -1) ? DefaultChoice : 0;
@@ -1832,18 +2041,21 @@ CURChoice(CursesObj *cur, char *WinTitle, char **Choices, char *Prompt, int Defa
      /*** Determine dialog box width ***/
      for (i = 0; i < NumChoices; i++)
           if (i == DefaultChoice)
-               MaxChoiceWidth = max(strlen(Choices[i]) + 10, MaxChoiceWidth);
+               MaxChoiceWidth = max((int) strlen(Choices[i]) + MarkerWidth,
+				    MaxChoiceWidth);
           else
-               MaxChoiceWidth = max(strlen(Choices[i]), MaxChoiceWidth);
+               MaxChoiceWidth = max((int) strlen(Choices[i]), MaxChoiceWidth);
 
-     WinWidth = max(strlen(Prompt) + 17, MaxChoiceWidth + 15);
-     WinWidth = max(strlen(WinTitle) + 8, WinWidth);
+     WinWidth = max((int) strlen(Prompt) + 17, MaxChoiceWidth + 15);
+     WinWidth = max((int) strlen(WinTitle) + 8, WinWidth);
      WinWidth = max(29, WinWidth);
-     WinWidth = min(COLS - 2, WinWidth);
+     WinWidth = max(min(COLS - 2, WinWidth), 1);
 
      /*** Create the new window ***/
-     TempWin  = newwin(WinLines, WinWidth, 
-                       (LINES - WinLines) / 2, (COLS - WinWidth) / 2);
+     TempWin  = newwin(min(WinLines, LINES), WinWidth,
+                       max((LINES - WinLines) / 2, 0), (COLS - WinWidth) / 2);
+     if (TempWin == NULL)
+	  return(-1);
      CURwenter(cur, TempWin);
      CURbox(cur, TempWin, WinLines, WinWidth);
 
@@ -1866,15 +2078,22 @@ CURChoice(CursesObj *cur, char *WinTitle, char **Choices, char *Prompt, int Defa
           /*** Add the current page of choices ***/
           i = 0;
           for (j = TopChoice; j <= BottomChoice; j++) {
+               int limit = max(WinWidth - 14, 0);
+               int room = limit - MarkerWidth;
+
                wmove(TempWin, 2 + i, 8);
                for (k = 0; k < WinWidth - 10; k++)
                     waddch(TempWin, ' ');
                wmove(TempWin, 2 + i, 8);
                wprintw(TempWin, "%2d.", j + 1);
                wmove(TempWin, 2 + i, 12);
-               wprintw(TempWin, "%s", Choices[j]);
-               if (j == DefaultChoice)
-                    waddstr(TempWin, Gtxt(" (default)",212));
+               /* Keep a long choice inside the box.  The marker needs room for
+		  the whole choice, or enough of it to recognize. */
+               if (j == DefaultChoice && room >= 0 &&
+		   room >= min((int) strlen(Choices[j]), 10))
+                    wprintw(TempWin, "%.*s%s", room, Choices[j], Marker);
+               else
+                    wprintw(TempWin, "%.*s", limit, Choices[j]);
                i++;
           }
 
@@ -1983,11 +2202,11 @@ CURChoice(CursesObj *cur, char *WinTitle, char **Choices, char *Prompt, int Defa
           case '1': case '2': case '3': case '4': case '5':
           case '6': case '7': case '8': case '9': case '0':
 	       /*** Literal ***/
-	       InBuf[0] = ch;
+	       InBuf[0] = (char) ch;
 	       InBuf[1] = '\0';
 	       InBuf[2] = '\0';
 
-	       i = strlen(Prompt) + (NumChoices < 10 ? 11 : 12);
+	       i = (int) strlen(Prompt) + (NumChoices < 10 ? 11 : 12);
 	       j = ChoicesPerPage + 3;
 	       wmove(TempWin, j, i);
 
@@ -2078,8 +2297,7 @@ static char VersionVMS[20];			/* Version of VMS	*/
  * Define local replacement for wgetch that returns the characters without
  * having to set the terminal /pasthru, which screws up control-Y processing.
  */
-static int w_getch(win)
-     int win;
+static int w_getch(WINDOW *win)
 {
      int status;
      unsigned short iosb[4];
@@ -2103,7 +2321,7 @@ static int w_getch(win)
 }
 
 void
-setterm_pas()
+setterm_pas(void)
 {
      int status;
      short iosb[4];
@@ -2117,7 +2335,7 @@ setterm_pas()
 }
 
 void
-resetterm()
+resetterm(void)
 {
      int status;
      
@@ -2133,7 +2351,7 @@ resetterm()
  
 /* The following simulates tputs, but does not support padding */
 int
-tputs(register char *cp, int affcnt, int (*outc)())
+tputs(register char *cp, int affcnt, int (*outc)(int))
 {
      while (*cp)
           outc(*(cp++));
@@ -2156,9 +2374,7 @@ tputs(register char *cp, int affcnt, int (*outc)())
  */
 
 void
-(*VMSsignal (sig, func)) (int)
-int sig;
-void (*func)();
+(*VMSsignal (int sig, void (*func)(int))) (int)
 {
      int status;
      short iosb[4];
@@ -2211,8 +2427,7 @@ void (*func)();
  */
 
 void
-VMSCURinit(cur)
-  CursesObj *cur;
+VMSCURinit(CursesObj *cur)
 {
      int status, i;
      short Type = 0;
@@ -2291,7 +2506,7 @@ VMSCURinit(cur)
 }
 
 void
-VMSinit()
+VMSinit(void)
 {
      int status;
      static unsigned long condition;
@@ -2324,12 +2539,12 @@ VMSinit()
 	  /* Get the version of VMS */
 	  if (VMSVersion(VersionVMS, 20) < 3)
 	  	/* Load zeros on error */
-	  	strcpy(VersionVMS, "V0.0-0");
+		(void) BUFcopy(VersionVMS, sizeof(VersionVMS), "V0.0-0");
      }
 }
 
 void
-VMSexit()
+VMSexit(void)
 {
     /*
      * If we didn't get here via CleanupandExit(), it was via an
@@ -2351,9 +2566,7 @@ VMSexit()
   */
 
 int
-VMSVersion(VerString, VerLen)
-char *VerString;
-int VerLen;
+VMSVersion(char *VerString, int VerLen)
 {
      int status, i = SYI$_VERSION, verlen = 0;
      struct dsc$descriptor version;
@@ -2387,11 +2600,10 @@ int VerLen;
  */
 
 int
-DCLsystem(command)
-char *command;
+DCLsystem(char *command)
 {
      int status;
-     extern void controlc();
+     extern void controlc(int sig);
      
      VMSsignal(SIGINT, SIG_IGN);
      status = spawn_DCLprocess(command);
@@ -2403,8 +2615,7 @@ char *command;
 }
 
 int
-spawn_DCLprocess(command)
-char *command;
+spawn_DCLprocess(char *command)
 {
      int status;
      /** Keep DECC from complaining **/
@@ -2432,8 +2643,7 @@ char *command;
 }
 
 unsigned int
-DCLspawn_exception(sigarr, mecharr)
-void *sigarr, *mecharr;
+DCLspawn_exception(void *sigarr, void *mecharr)
 {
      int status;
      

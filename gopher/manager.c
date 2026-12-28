@@ -160,7 +160,17 @@
 
 /* If any gophers to display (screen can be blank), count the number
    of pages.  If there is a remainder greater than zero, add one page */
-#define PAGECALC(x,y) (y) ? (x/y) + ((x%y)>0) : 1
+#define PAGECALC(x,y) ((y) ? ((x)/(y)) + (((x)%(y))>0) : 1)
+
+/*
+ * Number of menu lines on a page.  This is at least one, even on a tiny
+ * terminal, so that we never divide by zero.
+ */
+static int
+Menu_page_len(void)
+{
+     return(max(LINES - 4 - TITLEPOS, 1));
+}
 
 
 
@@ -172,9 +182,10 @@ void
 Draw_Banner(void)
 {
 #ifndef NOBANNER
-     char line[80];
+     char line[256];
 
-     sprintf(line, Gtxt("Internet Gopher Information Client v%s.%s.%d",102),
+     (void) BUFprintf(line, sizeof(line),
+		 Gtxt("Internet Gopher Information Client v%s.%s.%d",102),
 	     GOPHER_MAJOR_VERSION, GOPHER_MINOR_VERSION, PATCHLEVEL);
      CURcenterline(CursesScreen, stdscr, line, 0, COLS, TRUE);
 #endif
@@ -186,7 +197,7 @@ Draw_Banner(void)
 */
 
 void
-Draw_Status(char *textline)
+Draw_Status(const char *textline)
 {
      mvaddstr(LINES-1, 0, Gtxt("Press ",119));
      standout();
@@ -211,7 +222,7 @@ Draw_Status(char *textline)
 #endif
      clrtoeol();
 
-     mvaddch(LINES-1,  COLS-strlen(textline)-4, ' ');
+     mvaddch(LINES-1,  COLS-(int) strlen(textline)-4, ' ');
      addstr(textline);
 }
 
@@ -219,18 +230,12 @@ void
 DisplayTitle(GopherObj *gs, int maxlength, boolean dogplus)
 {
      char type;
-     char *c, *d;
-     char *size;
+     const char *c;
+     const char *d;
      int  m,n;
-     char temp[1024];
 
      type = GSgetType(gs);
      d = GSgetTitle(gs);
-
-     if (GSisGplus(gs) && GSgplusInited(gs)) {
-
-	  size = VIgetSize(GSgetView(gs, 0));
-     }
 
      if (GSisAsk(gs))
 	  maxlength -= 5;
@@ -269,24 +274,21 @@ DisplayTitle(GopherObj *gs, int maxlength, boolean dogplus)
 	  maxlength -= 10;
      }
      
+     maxlength = max(maxlength, 0);
+
      if (d==NULL)
 	  d = "error";
      
-     if((m = strlen(d)) <= maxlength)
+     if((m = (int) strlen(d)) <= maxlength)
 	  printw(" %s", d);
      else {
 	  /*** Cut out the middle bits **/
 	  if ((c = strchr(d, '/'))!=NULL && (maxlength > (c-d))) {
-	       n = c - d;
-	       strncpy(temp, d, n);
-	       strcpy(temp + n, "..");
-	       strcat(temp, d + (m + n - maxlength));
-	       printw(" %s", temp);
+	       n = (int) (c - d);
+	       printw(" %.*s..%s", n, d, d + (m + n - maxlength));
 	  } else {
 	       /** Trunc it.. **/
-	       strcpy(temp, d);
-	       temp[maxlength] ='\0';
-	       printw(" %s..", temp);
+	       printw(" %.*s..", maxlength, d);
 	  }
      }
      
@@ -361,7 +363,7 @@ Display_Dir_Page(GopherDirObj *gopherdir,
      int i, iLoop, iOffset;
      boolean dogplus = FALSE;
      GopherObj *gs;
-     static char *MenuStyle = NULL;
+     static const char *MenuStyle = NULL;
      static int MenuBytePad;
      int j;
 
@@ -372,7 +374,7 @@ Display_Dir_Page(GopherDirObj *gopherdir,
      if (MenuStyle == NULL) {
 	  if ((MenuStyle = getenv("GOPHERMENUSTYLE")) == NULL)
 	       MenuStyle = "[%d]";
-	  MenuBytePad = strlen(MenuStyle)-2;
+	  MenuBytePad = (int) strlen(MenuStyle)-2;
      }
 
 
@@ -450,7 +452,7 @@ scline(int iOldGopher, int iNewGopher, GopherDirObj *gophersdir)
 		 if (iOldGopher > iMaxGophers)
 			 break;
 	 } while (iNewGopher != iOldGopher);
-     iPageLen = LINES-4 - TITLEPOS;/* Number of menu lines possible per page */
+     iPageLen = Menu_page_len();  /* Number of menu lines possible per page */
      
      nMaxPages = PAGECALC(iMaxGophers, iPageLen);    /* Total number of pages */
      nOldPage =  PAGECALC(iOldGopher, iPageLen); 
@@ -483,7 +485,8 @@ scline(int iOldGopher, int iNewGopher, GopherDirObj *gophersdir)
    }
 	
 
-     sprintf(sPagenum, Gtxt("  Page: %d/%d",56), nNewPage, nMaxPages);
+     (void) BUFprintf(sPagenum, sizeof(sPagenum),
+		 Gtxt("  Page: %d/%d",56), nNewPage, nMaxPages);
      Draw_Status(sPagenum);
      mvaddstr(MENULINE(iOldLine), 1, "   ");
      if ( (GSgetType(GDgetEntry(gophersdir, iNewGopher-1)) == A_INFO) ||
@@ -515,12 +518,15 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
      char sLinenum[5];      /* Used when going to a specific line */
      int numitems;
      /** variables for searching **/
-     char search1[100];
+     static char *search1 = NULL;
+     char *cp;
      char *search2;
      int sfound;
      int i;
 
-     search1[0] = '\0'; /* search string will be remembered so init now */
+     /* search string is remembered while in GetMenu() */
+     if (search1 != NULL)
+	  *search1 = '\0';
 
      numitems = GDgetNumitems(gd);
      iItem = -1;
@@ -586,7 +592,7 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 	       if (iItem == numitems) { /* Already on last item */
 		    iNewItem = 1;
 	       } else {
-		    iNewItem = iItem + (LINES -4 - TITLEPOS);
+		    iNewItem = iItem + Menu_page_len();
 		    if (iNewItem > numitems)
 			 iNewItem = numitems;
 	       }
@@ -599,7 +605,7 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 	  case 'b':      /*** Like in the pager ***/
 	       /*** Go up a page ***/
 
-	       iNewItem = iItem - (LINES - 4 - TITLEPOS);
+	       iNewItem = iItem - Menu_page_len();
 	       if ( iNewItem < 0 )
 		    iNewItem = 1;
                break;
@@ -613,7 +619,7 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 	       if (CUROldGetOneOption(CursesScreen, 
 			     Gtxt("View item number: ",179),
 				      sLinenum) <0) {
-		    scline(iItem, iNewItem, gd);
+		    iItem = scline(-1, iItem, gd);
 		    break;
 	       }
 	       
@@ -621,10 +627,11 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 		    iNewItem = atoi(sLinenum); /* Jump */
 	       else {
 		    CURBeep(CursesScreen);
+		    iItem = scline(-1, iItem, gd);
 		    break;
 	       }
 
-	       iItem = scline(iItem, iNewItem, gd);
+	       iItem = scline(-1, iNewItem, gd);
 
 	       if (iNewItem > 0 && iNewItem <= GDgetNumitems(gd)) {
 		    *typedchar = '\n';
@@ -639,19 +646,27 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 	  case 'n':
 	       sfound = 0;
 
-	       if (search1[0] == '\0' && ch == 'n') {
+	       if ((search1 == NULL || *search1 == '\0') && ch == 'n') {
 		    CursesErrorMsg(Gtxt("Use '/' to define a search first...",178));
 		    iItem = scline(-1,iItem, gd);
 		    break;
 	       }
 
-	       if (search1[0] == '\0' || ch == '/')
+	       if (ch == '/') {
+		    if ((cp = CURinputline(search1)) == NULL) {
+			 CursesErrorMsg("Out of memory");
+			 break;
+		    }
+		    free(search1);
+		    search1 = cp;
+
 		    if (CURGetOneOption(CursesScreen, GDgetTitle(gd),
 		              Gtxt("Search directory titles for:",139)
 			      , search1)<0) {
 			 iItem = scline(-1,iItem, gd);
 			 break;
 		    }
+	       }
 	       if (strlen(search1) == 0) {
 		    iItem = scline(-1, iItem, gd);
 		    break;
@@ -691,6 +706,12 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
                break;
 
 	  
+#ifdef KEY_RESIZE
+	  case KEY_RESIZE:
+	       iNewItem = iItem = scline(-1, iItem, gd);
+	       break;
+#endif
+
 	  case '\0':
 	       break;
 

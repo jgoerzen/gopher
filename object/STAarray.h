@@ -46,14 +46,14 @@
 #include "DAarray.h"
 
 typedef DynArray StrArray;
-#define STAnew(a)        (DAnew((a),(void * (*)(void)) STRnew, (void (*)(void *))STRinit, (void (*)(void *)) STRdestroy, (void (*)(void *, void *))STRcpy))
+#define STAnew(a)        \
+     (DAnew((a), STRnewDA, STRinitDA, STRdestroyDA, STRcpyDA))
 #define STAinit(a)       (DAinit((a)))
 #define STAgetTop(a)     (DAgetTop(a))
 #define STAgetEntry(a,b) (String*)(DAgetEntry(a,b))
 /* Some places use STAgetEntry and then pretend they got a char* back)*/
 #define STAgetText(a,b)	 (char*)(STRget(STAgetEntry(a,b)))
 #define STApush(a,b)     (DApush((DynArray*)(a),(char*)(b)))
-#define STApop(a)        (String*)(DApop(a))
 #define STAdestroy(a)    (DAdestroy(a))
 #define STAcpy(a,b)      (DAcpy(a,b))
 

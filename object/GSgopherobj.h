@@ -118,11 +118,9 @@
 
 #include "boolean.h"
 #include "STRstring.h"
-
-typedef struct g_struct GopherObj;
-
 #include "STAarray.h"
 
+typedef struct g_struct GopherObj;
 #include "BLblock.h"
 
 #include "VIews.h"
@@ -156,11 +154,6 @@ typedef struct g_struct GopherObj;
 #define A_EOI	    '.'
 
 
-/*** Formats for GStoNet() ***/
-#define GSFORM_G0    0
-#define GSFORM_GPLUS 1
-#define GSFORM_HTML  2
-
 /*** Part codes for GSfromLink() & GSfromURL() ***/
 #define	G_PATH	1
 #define	G_TYPE  2
@@ -168,8 +161,6 @@ typedef struct g_struct GopherObj;
 #define	G_PORT	8
 #define	G_HOST	16
 #define	G_ALL (G_PATH | G_TYPE | G_NAME | G_PORT | G_HOST)
-
-typedef int GSformat;
 
 /*** Our gopher+ attributes structure ***/
 
@@ -271,30 +262,35 @@ typedef struct g_struct GopherStruct;
 
 /*** Real live functions defined in GSgopherobj.c ***/
 
-GopherObj *GSnew();
+GopherObj *GSnew(void);
 void      GSdestroy(GopherObj *gs);
 void      GSinit(GopherObj *gs);
+void      GSunlinkLocalFile(GopherObj *gs);
 void      GSplusnew(GopherObj *);
-void      GStoNet(GopherObj *gs, int sockfd, GSformat fmt, char *ticket);
-void      GStoNetHTML();
+void      GStoNet(GopherObj *gs, int sockfd);
 int       GSfromNet(GopherObj *gs, int sockfd);
 int       GSplusfromNet(GopherObj *gs, int fd);
-int       GSfromLink(GopherObj *, FileIO *,  char*, int, char *, char*);
+int       GSfromLink(GopherObj *, FileIO *, const char *, int);
 void      GStoLink(GopherObj *gs, int fd, BOOLEAN AddInfo);
 void      GScpy(GopherObj *dest, GopherObj *orig);
-void      GSsetBlock(GopherObj *gs, char *blockname, char *text, boolean);
-void      GSsetURL(GopherObj *, char *url);
-void      GSsetAdmin(GopherObj *gs, char *admin);
-void      GSsetModDate(GopherObj *gs, char *str);
-void      GSaddView(GopherObj *gs, char *view, char *language, int estsize);
-void      GSaddBlock(GopherObj *gs, char *Blockname, char *file);
+void *GSnewDA(void);
+void  GSinitDA(void *elem);
+void  GSdestroyDA(void *elem);
+void  GScpyDA(void *dest, void *orig);
+void      GSsetBlock(GopherObj *gs, const char *blockname,
+		     const char *text, boolean);
+void      GSsetURL(GopherObj *, const char *url);
+void      GSsetAdmin(GopherObj *gs, const char *admin);
+void      GSsetModDate(GopherObj *gs, const char *str);
+void      GSaddView(GopherObj *gs, const char *view,
+		    const char *language, int estsize);
 void      GSmerge(GopherObj *gs, GopherObj *overlay);
 void      GSgetginfo(GopherObj *gs, boolean   savename);
-boolean   GSisText(GopherObj *gs, char *view);
+boolean   GSisText(GopherObj *gs, const char *view);
 
 
-char     *GSgetURL(GopherObj *gs, char *ticket);
-char     *GSgetURLhtml(GopherObj *gs, char *ticket);
+char     *GSgetURL(GopherObj *gs, const char *ticket);
+char     *GSgetURLhtml(GopherObj *gs, const char *ticket);
 
 
 struct tm *GSgetModDateTM(GopherObj *);
@@ -304,28 +300,27 @@ VIewobj  *GSgetView(GopherObj *, int);
 
 int       GSgetNumBlocks(GopherObj *);
 Blockobj *GSgetBlock(GopherObj *, int);
-Blockobj *GSfindBlock(GopherObj *gs, char *blockname);
+Blockobj *GSfindBlock(GopherObj *gs, const char *blockname);
 
-int       GSfromURL(GopherObj *gs, char *urltxt, char *host, int port, int doneflags);
+int       GSfromURL(GopherObj *gs, const char *urltxt, const char *host,
+		    int port, int doneflags);
 
 /****** Protocol transmission functions *******/
 int  GSconnect(GopherObj*);
-void GStransmit(GopherObj *gs, int sockfd, char *search, char *, char *);
-void GSsendHeader(int, long);
-void GSsendErrorHeader(GopherObj *gs, int sockfd, int errortype, char *);
+void GStransmit(GopherObj *gs, int sockfd, const char *search,
+		const char *, const char *);
 int  GSrecvHeader(GopherObj *gs, int sockfd);
 
 /******Gopher+ functions *******/
 void GSplusdestroy(GopherObj*);
 void GSplusInit(GopherObj*);
-void GSplustoNet(GopherObj *gs, int sockfd, char **filter, char *ticket);
 void GSpluscpy(GopherObj *dest, GopherObj *orig);
 
 
 char **GSsetAskdata(GopherObj *gs, char **askdata);
 
 /***** Debugging functions *******/
-void GSplusPrint(GopherObj *gs, char *head);
+void GSplusPrint(GopherObj *gs, const char *head);
 
 #endif /*GSGOPHEROBJ_H*/
 

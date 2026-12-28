@@ -174,9 +174,9 @@ GDnew(int size)
 {
      GopherDirObj *temp;
      
-     temp = (GopherDirObj*) malloc(sizeof(GopherDirObj));
+     temp = (GopherDirObj*) STRalloc(NULL, sizeof(GopherDirObj));
 
-     temp->Gophers = DAnew(size, GSnew, GSinit, GSdestroy, GScpy);
+     temp->Gophers = DAnew(size, GSnewDA, GSinitDA, GSdestroyDA, GScpyDA);
 
      temp->Title = STRnew();
      temp->Location = NULL;
@@ -255,96 +255,13 @@ GDaddGS(GopherDirObj *gd, GopherObj *gs)
 
 
 /*
- * Really weird!!!  We need this for qsort,  don't know why we can't use
- * GScmp...
- */
-
-#define sgn(a)	((a) == 0 ? 0 : (a) < 0 ? -1 : 1)
-
-static int
-GSqsortcmp(const GopherObj **gs1, const GopherObj **gs2)
-{
-     if (GSgetTitle(*gs1) == NULL)
-	  return(1);
-     if (GSgetTitle(*gs2) == NULL)
-	  return(-1);
-     
-     /** No numbering set on either entry, or both numbered
-         entries have the same number   **/
-
-     if (GSgetNum(*gs1) == GSgetNum(*gs2))
-	  return(strcoll(GSgetTitle(*gs1), GSgetTitle(*gs2)));
-
-     /** If the signs are equal, compare the numbers conventionally **/
-     
-     /** N.B. If the signs ARE equal, they cannot be 0 (otherwise we would **/
-     /** have had the above case, because only the sign of 0 is 0)  */
-     if (sgn(GSgetNum(*gs1)) == sgn(GSgetNum(*gs2)))
-          return(GSgetNum(*gs1) < GSgetNum(*gs2) ? -1 : 1);
-
-     /** The signs must be different, so we can use a conventional test, **/
-     /** remembering only to say positive numbers go before negative ones **/
-     return(GSgetNum(*gs1) > GSgetNum(*gs2) ? -1 : 1);
-}
-
-/*
- * Sorts a gopher directory
- */
-
-void
-GDsort(GopherDirObj *gd)
-{
-
-    DAsort(gd->Gophers, (int (*)(const void **, const void **)) GSqsortcmp);
-}
-
-
-void
-GDtoNet(GopherDirObj *gd, int sockfd, GSformat fmt, char *ticket, 
-	void (*prefcn)(GopherObj *, int))
-{
-     int i;
-     GopherObj *gs;
-     Debugmsg("GDplustoNet\n");
-
-     if (fmt == GSFORM_HTML) {
-	  writestring(sockfd, "<DL COMPACT>\r\n");
-     }
-
-     for (i=0; i< GDgetNumitems(gd); i++) {
-	  gs = GDgetEntry(gd, i);
-	  if (fmt == GSFORM_HTML)
-	       writestring(sockfd, "<DT>");
-
-	  if (prefcn)
-	       prefcn(gs, sockfd);
-	  GStoNet(GDgetEntry(gd, i), sockfd, fmt, ticket);
-     }	  
-
-     if (fmt == GSFORM_HTML) {
-	  writestring(sockfd, "</DL>\r\n");
-     }
-}
-
-
-void
-GDplustoNet(GopherDirObj *gd, int sockfd, char **filter, char *ticket)
-{
-     int i;
-
-     for (i=0; i< GDgetNumitems(gd); i++) {
-	  GSplustoNet(GDgetEntry(gd, i), sockfd,filter, ticket);
-     }	  
-}
-
-/*
  * Gopher+ counterpart to GDfromNet()
  * returns number of items found
  */
 
 
 int
-GDplusfromNet(GopherDirObj *gd, int fd, int (*eachitem)())
+GDplusfromNet(GopherDirObj *gd, int fd, int (*eachitem)(void))
 {
      static GopherObj *TempGopher = NULL;
      int j, result;
@@ -428,7 +345,7 @@ GDplusfromNet(GopherDirObj *gd, int fd, int (*eachitem)())
  */
 
 void
-GDfromNet(GopherDirObj *gd, int sockfd, int (*eachitem)())
+GDfromNet(GopherDirObj *gd, int sockfd, int (*eachitem)(void))
 {
      static GopherObj *TempGopher;
      int i;
@@ -494,8 +411,7 @@ GDfromNet(GopherDirObj *gd, int sockfd, int (*eachitem)())
  */
 
 void
-GDfromLink(GopherDirObj *gd, FileIO *fio, char *host, int port,
-	   char *directory, char *peer)
+GDfromLink(GopherDirObj *gd, FileIO *fio, const char *host, int port)
 {
      GopherObj *gs;
      int       result;
@@ -506,7 +422,7 @@ GDfromLink(GopherDirObj *gd, FileIO *fio, char *host, int port,
      while (1) {
 	  GSinit(gs);
 
-	  result = GSfromLink(gs, fio, host, port,directory, peer);
+	  result = GSfromLink(gs, fio, host, port);
 
 	  if (result == HARDERROR)
 	       break;
@@ -516,7 +432,7 @@ GDfromLink(GopherDirObj *gd, FileIO *fio, char *host, int port,
 
 	  cp = GSgetPath(gs);
 
-	  if (*cp == '.')
+	  if (cp != NULL && *cp == '.')
 	       GDaddGSmerge(gd, gs);
 	  else
 	       GDaddGS(gd, gs);
@@ -544,11 +460,11 @@ GDtoLink(GopherDirObj *gd, int fd)
 /***  Search for a specific gopher item ***/
 /* Note first char is G0 type and is ignored*/
 int
-GDSearch(GopherDirObj *gd, char *text)
+GDSearch(GopherDirObj *gd, const char *text)
 {
      int       i;
      GopherObj *gs;
-     int       cplen;
+     size_t    cplen;
      char      *cp;
 
      Debug("GDSearch: %s;\n",text);

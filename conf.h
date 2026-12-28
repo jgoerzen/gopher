@@ -138,27 +138,12 @@
 
 /*
  * Defaults for the client program
- * On startup the client will contact either the gopher server
- * CLIENT1_HOST or CLIENT2_HOST randomly.
- *
- * Set CLIENT2_PORT to 0 if you only want one root machine
+ * On startup the client will contact the gopher server CLIENT1_HOST.
  */
 
 #define CLIENT1_HOST "gopherproject.org"
 #define CLIENT1_PATH "/Software/Gopher"
 #define CLIENT1_PORT 70
-
-#define CLIENT2_HOST "nonexistant"
-#define CLIENT2_PATH "nonexistant"
-#define CLIENT2_PORT 0
-
-/*
-define CLIENT1_HOST "gopher.tc.umn.edu"
-define CLIENT2_HOST "gopher2.tc.umn.edu"
-
-define CLIENT1_PORT 70
-define CLIENT2_PORT  70
-*/
 
 /*
  * Defaults for the client's Gopher server aFTP gateway.
@@ -533,12 +518,6 @@ define CLIENT2_PORT  70
  */
 
 #define MAXLOAD 10.0
-
-/*
- * Return type for signal()
- */
-
-#define SIGRETTYPE void
 
 /*
  * Timeout for network reads (1 minute)

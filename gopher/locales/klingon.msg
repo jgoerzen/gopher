@@ -1,10 +1,12 @@
+$ codeset=ISO-8859-1
+$set 1
 
 $quote "
 
 
 $ Translated by Mark E. Shoulson (shoulson@cs.columbia.edu).
 $ Welcome message...
-$
+$ 
 
 1 "<Gopher> qo' Da'elpu'.  maj.  nuqneH?\n\n"
 2 "<Gopher> lo'lu' net vuS, 'ej Qap 'e' lay' pagh.\n"
@@ -15,14 +17,14 @@ $
 6 "<Internet> <Gopher> De' SuqwI' %s.%s tI'ta'ghach %d (%s).\n"
 7 "ruchmeH, <RETURN> yI'uy.\n"
 
-$
+$ 
 $ Errors in .gopherrc
-$
+$ 
 8 "<gopher> QapbeHmeH De' vIqonlaHbe'!!"
 
-$
+$ 
 $ Help for command line
-$
+$ 
 
 9 "lo'meH: %s [-sSbDr] [-T Segh] [-p He] [-t pong] [De' nobwI' pong] [De'wI' lojmItHey]\n"
 10 "     -s      Hung mIw, patlh ghajbe'bogh lo'wI'\n"
@@ -34,9 +36,9 @@ $
 16 "     -r      lo'wI' Hop\n"
 17 "     -D      lughmoHmeH mIw\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "De' HotlhwI' QaHbogh De'"
 19 "u, ^G, poS     : HIDjolevDaq yIchegh"
@@ -48,24 +50,24 @@ $
 25 "p              : navDaq jabbI'IDvam yIghItlh"
 26 "D              : jabbI'IDvam yISuq"
 
-$
+$ 
 $ New Application Menu
-$
+$ 
 27 "De' Segh"
 28 "HotlhmeH ghunlu'bogh mIw"
 29 "ghItlhmeH ghunlu'bogh mIw"
 
-$
+$ 
 $ Top Level Options
-$
+$ 
 30 "DuHmey motlh"
 31 "HotlhmeH DuHmey choH"
 32 "ghItlhmeH ghunlu'bogh mIw DuHmey choH"
 33 "De' Segh chu' ngu'"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "yIghuH!!! tugh <Internet> <Gopher> qo' Damej"
 35 "'ej De'wI' latlh DaQumchoH."
 36 "Qumbe'chuqchoHchugh De'wI', <control> Da'uytaHvIS"
@@ -74,27 +76,27 @@ $
 39 "%.40s lojmItHey %d vIQummeH, %s vIlo'."
 40 "%.40s vIQummeH, %s vIlo'."
 41 "mungu'meH De'wI' Hop, pongvaD \"%.40s\" vInob."
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "yIghuH!!! tugh <Internet> <Gopher> qo' Damej"
-43 "'ej HTML HotlhwI' DaQumchoH.  HotlhwI' QaH 
+43 "'ej HTML HotlhwI' DaQumchoH.  HotlhwI' QaH"
 44 "jabbI'ID yIlaD, lo'meH mIwDaj DaSovchu'be'chugh."
 45 "HotlhwI' DamejDI', SIbI'"
 46 "<Gopher> SuqwI'Daq DacheghmoHlu'."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "HTML yajbe' De'wI'vam.  Do'Ha'."
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "De'vam loHwI' vItu'laHbe'.  Do'Ha'."
 
-$
+$ 
 $ Gripe form msgs
-$
+$ 
 49 "jabbI'IDlIj DalabmeH, <Enter> yI'uy."
 50 "jIH HeH DacholDI', bIghItlhtaHvIS, <tab> yI'uy."
 51 "qech"
@@ -247,9 +249,9 @@ $
 198 "[QaH: ^-]  [qIl: ^G]"
 199 "[DuHmey yIchoH: Daq chIm]  [DuHmey yIcha': l]"
 200 "Doch yIwIv"
-$
+$ 
 $ Choose menu..
-$
+$ 
 201 "wIvmeH QaH"
 202 "^G           : yIqIl"
 203 "bIng, ^N     : tlha'bogh DuHDaq yIghoS"
@@ -271,36 +273,36 @@ $
 219 "De'wI' ghItlhwI' motlh"
 220 "<ANSI> ghItlhwI'"
 221 "ghItlhmeH ghItlhwI'vam yIlo':"
-$
+$ 
 $ Default language/region gopher+ view to choose
-$
+$ 
 222 "Klingon"
-$
+$ 
 $  Multilingual HELP files are now possible
 $			If CONF.H defines GOPHERHELP_SECURE, make sure you
 $			have a separate file for secure users' help that
 $			doesn't document features they're not allowed to use.
 $  For VMS:
-$
+$ 
 223 "GopherP_Dir:gopher.hlp"
 224 "GopherP_Dir:gopher.hlp_secure"
-$
+$ 
 $  For Unix:
-$
+$ 
 225 "/usr/local/lib/gopher.hlp"
 226 "/usr/local/lib/gopher.hlp_secure"
-$
+$ 
 $ Gripe Enhancements
-$
+$ 
 227 "bIbeplaHbe' Hung mIw Dalo'taHvIS.  Do'Ha'."
 228 "jabbI'ID vIlabmeH Daq De' tu'be'lu'!  jabbI'ID vIlablaHbe'..."
 229 "tlha'bogh <Gopher> De' vIbuS:\n"
 230 "ghotvamvaD:"
 231 "<mu'tlhegh Qav>"
 
-$
+$ 
 $ A message that asks the User if they speak this language..
-$
+$ 
 232 "tlhIngan Hol wIjatlh."
 
 233 " De' HevlI': %d"
@@ -308,13 +310,13 @@ $
 235 "    2400bps: %d tup\n"
 236 "   14400bps: %d tup\n\n"
 
-$
+$ 
 $ Add to post-pager option list in SecureMode and NoShellMode
-$
+$ 
 237 ", De' DaHevmeH %sD%s:"
 238 ", De' DaHevmeH <D>:"
 
-$
+$ 
 $ Sorry, only this language is available
 $	-- msg # overlap in v2.13 !!!
-$221 "tlhIngan Hol neH vIjatlhlaH.  Do'Ha'."
+$ 221 "tlhIngan Hol neH vIjatlhlaH.  Do'Ha'."

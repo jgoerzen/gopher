@@ -100,6 +100,7 @@
 #include "Malloc.h"
 #include "pager.h"
 #include "util.h"
+#include <limits.h>
 
 #ifdef VMS
 #include <stat.h>
@@ -110,16 +111,20 @@
 
 #define PosIncrement 10      /* room for 10 screens per malloc */
 
+/* Lines of text on a page.  There's always at least one, or the pager would
+   never get to the end of the file. */
+#define PAGELINES max(LINES - 4, 1)
+
 /** Argv/argc for searched words.. **/
 static char *words[50];   
 static int  wordcount = 0;
 
 /** Optional search string **/
-static char slashstring[128];
+static char *slashstring = NULL;
 
 /** bytecount positions for each page..  (non-dynamic.. yet...) **/
 /* static int  positions[4000]; */  /** Bad programmer **/
-static int *positions = NULL;  /* not-so-bad programmer */
+static long *positions = NULL;  /* not-so-bad programmer */
 static int  currentpage;
 static int  pos_max;
 
@@ -132,10 +137,10 @@ static int  pos_max;
 void
 PagerHelp(CursesObj *cur)
 {
-     static char **helpmenu = NULL;
+     static const char **helpmenu = NULL;
 
      if (helpmenu == NULL) {
-	  helpmenu = (char**) malloc(sizeof(char*) * 9);
+	  helpmenu = (const char **) STRalloc(NULL, sizeof(char *) * 9);
 	  helpmenu[0] = Gtxt("u, ^G, left : Return to menu",19);
 	  helpmenu[1] = Gtxt("space, down : Move to the next page",20);
 	  helpmenu[2] = Gtxt("b, up       : Move to the previous page",21);
@@ -155,15 +160,17 @@ PagerInitGlobals(void)
 {
      currentpage = 0;
      wordcount = 0;
-     slashstring[0] = '\0';
+     if (slashstring != NULL)
+	  *slashstring = '\0';
 }
 
 
 void
-PagerTitles(CursesObj *cur, GopherObj *gs, int totalbytes)
+PagerTitles(CursesObj *cur, GopherObj *gs, long totalbytes)
 {
-     int i, fluff_len, k_bytes;
-     char *cp;
+     int  i, fluff_len, room;
+     long k_bytes, k;
+     const char *cp;
 
      k_bytes = totalbytes/1024;
 
@@ -172,19 +179,25 @@ PagerTitles(CursesObj *cur, GopherObj *gs, int totalbytes)
      move(0,0);
      wboldout(stdscr);
 
-     fluff_len = 11 + (k_bytes/10);     /* 11 = strlen("_(0k)_100%_"); */
-     if((strlen(GSgetTitle(gs))) <= (COLS-fluff_len)) {
-       waddstr(stdscr, GSgetTitle(gs));
+     /* 11 = strlen("_(0k)_100%_"), plus the other digits of k_bytes */
+     fluff_len = 11;
+     for (k = k_bytes; k >= 10; k /= 10)
+	  fluff_len++;
+     room = max(COLS - fluff_len, 0);
+     cp = GSgetTitle(gs);
+     if (cp == NULL)
+	  cp = "";
+     if (strlen(cp) <= (size_t) room) {
+       waddstr(stdscr, cp);
      } else {
-       cp = GSgetTitle(gs);
-       for(i = 0; i < (COLS-(fluff_len+3)); i++) {
-	 waddch(stdscr, *cp++);
+       for(i = 0; i < room - 3; i++) {
+	 waddch(stdscr, (unsigned char) *cp++);
        }
        waddstr(stdscr, "...");
      }
      wboldend(stdscr);
 
-     wprintw(stdscr, " (%dk)", k_bytes);
+     wprintw(stdscr, " (%ldk)", k_bytes);
 
      wmove(stdscr, 1,0);
      waddch(stdscr, CURgetBox_ul(cur));
@@ -212,12 +225,16 @@ PagerTitles(CursesObj *cur, GopherObj *gs, int totalbytes)
      CURbutton(cur, stdscr, Gtxt("Return to Menu: u",134), FALSE);
 }
 
+/* Size of the line buffer, since COLS changes when the user resizes the
+   terminal */
+static int linesize;
+
 int PagePosAlloc(void)
 {
   size_t MallocSize;
 
-  MallocSize = sizeof(int) * PosIncrement;
-  positions = (int *) malloc(MallocSize);
+  MallocSize = sizeof(long) * PosIncrement;
+  positions = (long *) malloc(MallocSize);
   if (!positions)
     return(FALSE);
   else {
@@ -229,12 +246,12 @@ int PagePosAlloc(void)
 
 int PagePosRealloc(void)
 {
-  int *temp = NULL;  /* in case realloc fails */
+  long *temp = NULL;  /* in case realloc fails */
   size_t MallocSize;
 
-  MallocSize = sizeof(int) * (pos_max + PosIncrement);
+  MallocSize = sizeof(long) * ((size_t) pos_max + PosIncrement);
   temp = positions;
-  positions = (int *) realloc(positions, MallocSize);
+  positions = (long *) realloc(positions, MallocSize);
   if(!positions) {
     positions = temp;
     return(FALSE);
@@ -252,9 +269,12 @@ void PagePosFree(void)
 
 
 void
-PagerPercent(int bytes, int totalbytes)
+PagerPercent(long bytes, long totalbytes)
 {
-     int per = (totalbytes? ((100 * bytes)/totalbytes) : 0);
+     int per = 0;
+
+     if (totalbytes != 0)
+	  per = (int) (100.0 * (double) bytes / (double) totalbytes);
      
      wmove(stdscr, 0, COLS-5);
      if (totalbytes != 0)
@@ -281,12 +301,13 @@ PagerParseSearchstring(void)
      if (Searchstring == NULL)
 	  return;
 
-     while (isspace(*MungeSearchstr)) /** Strip off spaces **/
+     while (isspace((unsigned char) *MungeSearchstr)) /** Strip off spaces **/
 	  MungeSearchstr++;
 	  
      for (wordcount=0; wordcount<40; wordcount++) {
 	  
-	  while (isspace(*MungeSearchstr)) /** Strip off spaces **/
+	  /** Strip off spaces **/
+	  while (isspace((unsigned char) *MungeSearchstr))
 	       MungeSearchstr++;
 	  
 	  numchars = sreadword(MungeSearchstr, theline, 40);
@@ -303,7 +324,7 @@ PagerParseSearchstring(void)
 	       if (words[wordcount] != NULL)
 		    free(words[wordcount]);
 	       
-	       words[wordcount] = strdup(theline);
+	       words[wordcount] = STRdupl(theline);
 	  }
      }
 }
@@ -318,7 +339,8 @@ PagerPrintLine(char *inputline)
      int wlen;
 
      /** Just print it if no search terms **/
-     if ((wordcount  == 0 && slashstring[0] == '\0') ||
+     if ((wordcount  == 0 &&
+	  (slashstring == NULL || *slashstring == '\0')) ||
 	 RCsearchBolding(GlobalRC) == FALSE) {
 	  waddstr(stdscr, inputline);
 	  return;
@@ -329,7 +351,7 @@ PagerPrintLine(char *inputline)
      while (*inputline!='\0') {
 	  lowword = NULL;
 
-	  if (slashstring[0] != '\0')
+	  if (slashstring != NULL && *slashstring != '\0')
 	       cp = strcasestr(inputline, slashstring);
 	  else 
 	       cp = NULL;
@@ -356,23 +378,19 @@ PagerPrintLine(char *inputline)
 	  else {
 	       /** add non bolded stuff **/
 	       for (cp = inputline; cp < lowword; cp++)
-#if defined(GINTERNATIONAL) && defined(A_CHARTEXT)
-		    waddch(stdscr, *cp & A_CHARTEXT);
-#else    
-	       waddch(stdscr, *cp);
-#endif
+		    waddch(stdscr, (unsigned char) *cp);
 	       
 	       inputline = lowword;
 	       
 	       /*** Bolded stuff ***/
 	       standout();
 	       if (lowwordnum == -1)
-		    wlen = strlen(slashstring);
+		    wlen = (int) strlen(slashstring);
 	       else
-		    wlen = strlen(words[lowwordnum]);
+		    wlen = (int) strlen(words[lowwordnum]);
 
 	       for (cp = inputline; cp < inputline + wlen; cp++)
-		    waddch(stdscr, *cp);
+		    waddch(stdscr, (unsigned char) *cp);
 	       inputline += wlen;
 
 	       standend();
@@ -382,7 +400,7 @@ PagerPrintLine(char *inputline)
 
 
 void
-PagerSeekPage(FILE *thefile, int gotopage, int *bytecount)
+PagerSeekPage(FILE *thefile, int gotopage, long *bytecount)
 {
      if (gotopage < currentpage) {
 	  fseek(thefile, positions[gotopage], 0);
@@ -393,7 +411,8 @@ PagerSeekPage(FILE *thefile, int gotopage, int *bytecount)
 
 
 void
-PagerNextPage(CursesObj *cur, FILE *thefile, char *theline, int *bytecount, int totalbytes)
+PagerNextPage(CursesObj *cur, FILE *thefile, char *theline,
+	      long *bytecount, long totalbytes)
 {
      int i;
      char *cp = NULL;
@@ -412,8 +431,8 @@ PagerNextPage(CursesObj *cur, FILE *thefile, char *theline, int *bytecount, int 
      wmove(stdscr, 2, 0);
 
      /* Display a screen of text */
-     for (i=0; i<LINES-4; i++) {
-	  cp = fgets(theline, COLS+1, thefile);
+     for (i=0; i<PAGELINES; i++) {
+	  cp = fgets(theline, min(COLS + 1, linesize), thefile);
 	  if (cp == NULL)
 	       break;
 #if defined(VMS) && defined(VMSRecords)
@@ -427,7 +446,7 @@ PagerNextPage(CursesObj *cur, FILE *thefile, char *theline, int *bytecount, int 
  	      check_next_line = TRUE;
 
 #else
-	  *bytecount += strlen(theline);
+	  *bytecount += (long) strlen(theline);
 #endif
 
 	  ZapCRLF(theline);
@@ -437,7 +456,7 @@ PagerNextPage(CursesObj *cur, FILE *thefile, char *theline, int *bytecount, int 
 	  wclrtoeol(stdscr);
 	  PagerPrintLine(theline);
      }
-     while (i<LINES-4) {
+     while (i<PAGELINES) {
 	  wmove(stdscr, i+2, 0);
 	  wclrtoeol(stdscr);
 	  i++;
@@ -463,7 +482,7 @@ PagerNextPage(CursesObj *cur, FILE *thefile, char *theline, int *bytecount, int 
  */
 
 boolean
-PagerSearch(FILE *thefile, char *theline, int *bytecount, char *search)
+PagerSearch(FILE *thefile, char *theline, long *bytecount, char *search)
 {
      int i;
      char *cp = NULL;
@@ -480,8 +499,8 @@ PagerSearch(FILE *thefile, char *theline, int *bytecount, char *search)
 	      CursesErrorMsg(Gtxt("Sorry, can't display this file",148));
 	      return(FALSE);
 	    }
-	  for (i=0; i<LINES-4; i++) {
-	       cp = fgets(theline, COLS+1, thefile);
+	  for (i=0; i<PAGELINES; i++) {
+	       cp = fgets(theline, min(COLS + 1, linesize), thefile);
 	       if (cp == NULL)
 		    break;
 	       
@@ -495,7 +514,7 @@ PagerSearch(FILE *thefile, char *theline, int *bytecount, char *search)
 	       if (strlen(cp) == COLS && cp[COLS-1] != '\n')
 	           check_next_line = TRUE;
 #else
-	       *bytecount += strlen(theline);
+	       *bytecount += (long) strlen(theline);
 #endif
 	       
 	       if (strcasestr(cp, search) != NULL)
@@ -512,13 +531,20 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
      int         ch;
      FILE        *thefile;
      char        *theline;
-     char        *Dialogmess[3];
-     char        command[MAXSTR];
+     const char  *Dialogmess[3];
+     char        command[RCCOMMANDSIZE];
+     char        *newstring;
      boolean     done = FALSE;
-     int         bytecount = 0;
-     int         totalbytes = 0;
+     long        bytecount = 0;
+     long        totalbytes = 0;
      int         savedpagenum;
      struct stat buf;
+     char        *localfile = GSgetLocalFile(gs);
+
+     if (localfile == NULL) {
+	  CursesErrorMsg(Gtxt("Cannot Open requested file..",71));
+	  return;
+     }
 
      PagerInitGlobals();
      
@@ -528,11 +554,13 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
      }
 
      /*** Initialize an array for the screen ... ***/
-     theline = (char *) malloc(sizeof(char)*(COLS+1));
+     linesize = COLS + 1;
+     theline = (char *) STRalloc(NULL, (size_t) linesize);
      *theline = '\0';
 
-     stat(GSgetLocalFile(gs), &buf);
-     totalbytes = buf.st_size;
+     /* ftell() and fseek() can't go past a long. */
+     if (stat(localfile, &buf) == 0)
+	  totalbytes = buf.st_size > LONG_MAX ? LONG_MAX : (long) buf.st_size;
      
      PagerParseSearchstring();
 
@@ -540,7 +568,7 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
      PagerTitles(cur, gs, totalbytes);
      refresh();
 
-     thefile = fopen(GSgetLocalFile(gs), "r");
+     thefile = fopen(localfile, "r");
 
      if (thefile == NULL) {
 	  CursesErrorMsg(Gtxt("Cannot Open requested file..",71));
@@ -628,7 +656,7 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 		    char *cp;
 		    char printtmpstr[512];
 		    
-		    printit = fopen(GSgetLocalFile(gs), "r");
+		    printit = fopen(localfile, "r");
 		    if (printit == NULL) {
 			 CursesErrorMsg(Gtxt("Cannot Open requested file..",71));
 			 break;
@@ -651,7 +679,7 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 
 		    printf("\f\033[4i");
 
-		    printf(Gtxt("Press <RETURN> to continue",121));
+		    fputs(Gtxt("Press <RETURN> to continue",120), stdout);
 		    getchar();
 		    CURenter(CursesScreen);
 		    touchwin(stdscr);
@@ -660,25 +688,22 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 		    break;
 
 	       }
-	       if (!RCprintCommand(GlobalRC, GSgetLocalView(gs), 
-		   GSgetLocalFile(gs), command) || 
+	       if (!RCprintCommand(GlobalRC, GSgetLocalView(gs),
+		   localfile, command, sizeof(command)) ||
 		   !strncasecmp(command, "- none -", 8) || 
 		   strlen(command) == 0) {
 		    CursesErrorMsg(Gtxt("Sorry, no method to print this document",156));
 		    touchwin(stdscr);
 		    break;
 	       }
-	       Dialogmess[0] = strdup(Gtxt("The filename is:",174));
-	       Dialogmess[1] = strdup(GSgetLocalFile(gs));
+	       Dialogmess[0] = Gtxt("The filename is:",174);
+	       Dialogmess[1] = localfile;
 	       Dialogmess[2] = NULL;
 
 	       if (CURDialog(cur, Gtxt("Print current document",122), Dialogmess) != -1) {
 		    if (FIOsystem(command))
 			CursesErrorMsg(Gtxt("Encountered printing problem, sorry...",84));
 	       }
-
-	       free(Dialogmess[0]);
-	       free(Dialogmess[1]);
 
 	       touchwin(stdscr);
 	       clearok(curscr, TRUE);
@@ -706,7 +731,8 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	  case 'm':
 #ifdef NOMAIL
 	       if (SecureMode || NoShellMode) {
-		    CursesErrorMsg(Gtxt("Sorry, you are not allowed to do this", 64));
+		    CursesErrorMsg(
+			 Gtxt("Sorry, you are not allowed to do this", 164));
 		    touchwin(stdscr);
 		    break;
 	       }
@@ -722,6 +748,14 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 
 	  case '/':
 	       /** Search ... ***/
+	       newstring = CURinputline(slashstring);
+	       if (newstring == NULL) {
+		    CursesErrorMsg("Out of memory");
+		    break;
+	       }
+	       free(slashstring);
+	       slashstring = newstring;
+
 	       if ((CURGetOneOption(CursesScreen, "",
 				   Gtxt("Search text for:",141), 
 				    slashstring) < 0) ||
@@ -729,10 +763,10 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 		    touchwin(stdscr);
 		    break;
 	       }
-
+	       G_FALLTHROUGH;
 	  case 'n':
 	       /** Next occurrence, and fall through from above.. **/
-	       if (slashstring[0] == '\0') {
+	       if (slashstring == NULL || slashstring[0] == '\0') {
 		    CursesErrorMsg(Gtxt("Use '/' to define search a first...",178));
 		    touchwin(stdscr);
                     break;
@@ -758,6 +792,18 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	       PagerNextPage(cur, thefile, theline, &bytecount, totalbytes);
 	       touchwin(stdscr);
 	       break;
+
+#ifdef KEY_RESIZE
+	  case KEY_RESIZE:
+	       /* Show the text from the same place in the file */
+	       linesize = COLS + 1;
+	       theline = (char *) STRalloc(theline, (size_t) linesize);
+	       wclear(stdscr);
+	       PagerTitles(cur, gs, totalbytes);
+	       PagerSeekPage(thefile, currentpage-1, &bytecount);
+	       PagerNextPage(cur, thefile, theline, &bytecount, totalbytes);
+	       break;
+#endif
 
 	  default:
 	       CURBeep(cur);

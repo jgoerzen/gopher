@@ -161,6 +161,8 @@
 #include "Malloc.h"
 
 #include <errno.h>
+#include <limits.h>
+#include "util.h"
 #include "Debug.h"
 #include "Wait.h"
 #include "String.h"
@@ -180,7 +182,7 @@
 #  endif
 #endif
 
-static char **  FIOgetargv(char *cmd);
+static char **  FIOgetargv(const char *cmd);
 
 
 /*
@@ -194,7 +196,7 @@ static int  FIOnumusedfios = -1;
  * Pop a recently used item.
  */
 
-static FileIO *FIOpopUsedfio()
+static FileIO *FIOpopUsedfio(void)
 {
      if (FIOnumusedfios > 0) {
 	  return(FIOusedfios[--FIOnumusedfios]);
@@ -216,7 +218,7 @@ static boolean FIOpushUsedfio(FileIO *oldfio)
 }
 
 static FileIO *
-FIOnew()
+FIOnew(void)
 {
      FileIO *temp;
 
@@ -231,7 +233,7 @@ FIOnew()
      
      temp = FIOpopUsedfio();
      if (temp == NULL) {
-	  temp = (FileIO *) malloc(sizeof(FileIO));
+	  temp = (FileIO *) STRalloc(NULL, sizeof(FileIO));
 	  temp->filename = STRnew();
      } else {
 	  STRinit(temp->filename);
@@ -245,7 +247,6 @@ FIOnew()
 
      temp->bufindex = -1;
      temp->bufdatasize = -1;
-     temp->filename = STRnew();
 
 
      return(temp);
@@ -259,10 +260,79 @@ FIOnew()
 void
 FIOdestroy(FileIO *fio)
 {
+     /* FIOclose() unmaps a mapped file and sets buf to NULL first. */
+     free(fio->buf);
+     fio->buf = NULL;
      if (FIOpushUsedfio(fio)) {
 	  /** No space in cache. **/
+	  STRdestroy(fio->filename);
 	  free(fio);
      }
+}
+
+/*
+ * Create a temporary file in dir with a name that starts with "gopher-" (or
+ * "gopher" when using tempnam()), and open it for writing.  The name goes in
+ * *name, and the caller frees it.  Returns NULL and sets *name to NULL if
+ * that fails, with the reason in errno.
+ *
+ * On Unix, only the owner can read the file.  If we have to use tempnam()
+ * instead of mkstemp(), it might pick another directory or shorten the
+ * "gopher".
+ */
+
+FILE *
+FIOmktemp(const char *dir, char **name)
+{
+     FILE   *f;
+     char   *fname;
+#ifndef VMS
+     int    fd, err;
+#ifdef HAVE_MKSTEMP
+     size_t len = strlen(dir) + sizeof("/gopher-XXXXXX");
+#endif
+#endif
+
+     *name = NULL;
+#ifdef VMS
+     if ((fname = tempnam(dir, "gopher")) == NULL)
+	  return(NULL);
+     if ((f = fopen(fname, "w")) == NULL) {
+	  free(fname);
+	  return(NULL);
+     }
+#else /* !VMS */
+#ifdef HAVE_MKSTEMP
+     fname = STRalloc(NULL, len);
+     err = snprintf(fname, len, "%s/gopher-XXXXXX", dir);
+     if (err < 0 || (size_t) err >= len) {
+	  free(fname);
+	  errno = ENAMETOOLONG;
+	  return(NULL);
+     }
+     fd = mkstemp(fname);
+#else /* !HAVE_MKSTEMP */
+     if ((fname = tempnam(dir, "gopher")) == NULL)
+	  return(NULL);
+     fd = open(fname, O_WRONLY|O_CREAT|O_EXCL, 0600);
+#endif /* HAVE_MKSTEMP */
+     if (fd < 0) {
+	  err = errno;
+	  free(fname);
+	  errno = err;
+	  return(NULL);
+     }
+     if ((f = fdopen(fd, "w")) == NULL) {
+	  err = errno;
+	  close(fd);
+	  unlink(fname);
+	  free(fname);
+	  errno = err;
+	  return(NULL);
+     }
+#endif /* VMS */
+     *name = fname;
+     return(f);
 }
 
 /*
@@ -270,7 +340,7 @@ FIOdestroy(FileIO *fio)
  */
 
 FileIO *
-FIOopenUFS(char *fname, int flags, int mode)
+FIOopenUFS(const char *fname, int flags, int mode)
 {
      int    fd;
      FileIO *fio;
@@ -316,11 +386,20 @@ FIOopenfd(int fd, boolean issocket)
      return(fio);
 }
 
+/*
+ * Run prog with the arguments args.  If rw is "r" we can read its standard
+ * output, and if it's "w" we can write to its standard input.  If rw is NULL
+ * or "", the FileIO is only good for FIOclose().
+ *
+ * Returns NULL if prog is NULL, or if we can't create the pipe or the
+ * process.
+ */
 FileIO*
-FIOopenProcess(char *prog, char **args, char   *rw)
+FIOopenProcess(const char *prog, char **args, const char *rw)
 {
      int    pfd[2];
      int    pid;
+     int    spare;
      FileIO *fio;
 
      if (prog == NULL) 
@@ -328,17 +407,25 @@ FIOopenProcess(char *prog, char **args, char   *rw)
 
      fio = FIOnew();
 
-     dup(0);  /*** Arghh!!  pipe doesn't work right when all fds are closed! */
+     /*** Arghh!!  pipe doesn't work right when all fds are closed! */
+     spare = dup(0);
 
-     if (pipe(pfd) < 0)
+     if (pipe(pfd) < 0) {
+	  if (spare >= 0)
+	       (void) close(spare);
+	  FIOdestroy(fio);
 	  return(NULL);
+     }
 
 
      switch (pid = vfork()) {
      case -1:			/* Error */
 	  (void) close(pfd[0]);
 	  (void) close(pfd[1]);
-	  break;
+	  if (spare >= 0)
+	       (void) close(spare);
+	  FIOdestroy(fio);
+	  return(NULL);
      case 0:			/* Child */
 	  if (rw == NULL || *rw == '\0') {
 	       /** mimic system(), don't do anything **/
@@ -374,6 +461,9 @@ FIOopenProcess(char *prog, char **args, char   *rw)
      }
 
      /* parent.. */
+     if (spare >= 0)
+	  (void) close(spare);
+
      if (rw == NULL || *rw == '\0') {
 	  /** Don't do anything, mimic system() **/
 	  FIOsetfd(fio, -1);
@@ -416,8 +506,10 @@ FIOclose(FileIO *fio)
 
 #ifdef MMAP_IO
      /** Unmap memory mapped I/O stuff here.. **/
-     if (FIOgetFilename(fio) != NULL && fio->buf != NULL)
-	  munmap(fio->buf, FIOgetBufDsize(fio));
+     if (FIOgetFilename(fio) != NULL && fio->buf != NULL) {
+	  munmap(fio->buf, (size_t) FIOgetBufDsize(fio));
+	  fio->buf = NULL;
+     }
 
 #endif
 
@@ -430,9 +522,10 @@ FIOclose(FileIO *fio)
 }
 
 /*
- * A portable waitpid fcn that returns the exit value of the child process
+ * A portable waitpid fcn that returns the exit value of the child process, or
+ * the signal number if a signal killed it.
  *
- * Should be better about stopped and signaled processes....
+ * Returns -1 if there's no status to be had, such as when SIGCHLD is ignored.
  */
 
 int
@@ -441,13 +534,14 @@ FIOwaitpid(FileIO *fio)
      Portawait   status;
      pid_t       result;
 
-
      do {
-	  errno = 0;
 	  result = waitpid(FIOgetPid(fio), &status, 0);
-     } while (result != FIOgetPid(fio) && (errno == ECHILD));
+     } while (result < 0 && errno == EINTR);
 
-     return(Gwaitstatus(status) & 0xf);
+     if (result != FIOgetPid(fio))
+	  return(-1);
+
+     return(Gwaitstatus(status));
 }
 
 /*
@@ -457,15 +551,17 @@ FIOwaitpid(FileIO *fio)
  */
 
 int
-FIOwriten(FileIO *fio, char *ptr, int nbytes)
+FIOwriten(FileIO *fio, const char *ptr, int nbytes)
 {
      int nleft, nwritten;
      int fd = FIOgetfd(fio);
 
      nleft = nbytes;
      while(nleft > 0) {
-	  nwritten = FIOisSocket(fio) ? socket_write(fd, ptr, nleft) :
-	       write(fd, ptr, nleft);
+	  /* Never more than nleft, so it fits in an int */
+	  nwritten = (int) (FIOisSocket(fio) ?
+			    socket_write(fd, ptr, (size_t) nleft) :
+			    write(fd, ptr, (size_t) nleft));
 
 	  if (nwritten <= 0)
 	       return(nwritten);	/* error */
@@ -483,9 +579,9 @@ FIOwriten(FileIO *fio, char *ptr, int nbytes)
  */
    
 int
-FIOwritestring(FileIO *fio, char *str)
+FIOwritestring(FileIO *fio, const char *str)
 {
-     int length;
+     size_t length;
 
      Debug("writing: %s\n",str);
 
@@ -493,7 +589,8 @@ FIOwritestring(FileIO *fio, char *str)
 	  return(0);
 
      length = strlen(str);
-     if (FIOwriten(fio, str, length) != length) {
+     if (length > INT_MAX ||
+	 FIOwriten(fio, str, (int) length) != (int) length) {
 	  Debugmsg("writestring: writen failed\n");
 	  return(-1);
      }
@@ -502,6 +599,7 @@ FIOwritestring(FileIO *fio, char *str)
 }
 
 #ifdef MMAP_IO
+/* newbuflen must be at least 1 */
 static int
 FIOreadbuf_mmap(FileIO *fio, char *newbuf, int newbuflen)
 {
@@ -520,18 +618,24 @@ FIOreadbuf_mmap(FileIO *fio, char *newbuf, int newbuflen)
 	       if (buf.st_size == 0)
 		    return(0);
 
+	       /*
+		* If the file is too big for a size_t or mmap() won't take
+		* it, read it through the buffer instead.  Clear the name,
+		* since that's what makes FIOreadbuf() map the file.
+		*/
+	       bytes = (char *) -1;
+	       if ((off_t) (size_t) buf.st_size == buf.st_size)
+		    bytes = mmap(0, (size_t) buf.st_size, PROT_READ,
+				 MAP_SHARED | MAP_FILE, FIOgetfd(fio), 0);
+	       if (bytes == (char *) -1) {
+		    FIOsetFilename(fio, NULL);
+		    return(FIOreadbuf(fio, newbuf, newbuflen));
+	       }
+#ifdef HAVE_MADVISE
+	       madvise(bytes, (size_t) buf.st_size, MADV_SEQUENTIAL);
+#endif
 	       FIOsetBufDsize(fio, buf.st_size);
 	       FIOsetBufIndex(fio, 0);
-
-	       bytes = mmap(0, buf.st_size, PROT_READ,
-			    MAP_SHARED | MAP_FILE,
-			    FIOgetfd(fio), 0);
-#ifdef HAVE_MADVISE
-	       madvise(bytes, buf.st_size, MADV_SEQUENTIAL);
-#endif
-
-	       if (bytes == (caddr_t) -1)
-		    return(-1);
 	       fio->buf = bytes;
 	  }
 
@@ -542,10 +646,9 @@ FIOreadbuf_mmap(FileIO *fio, char *newbuf, int newbuflen)
 	  if (FIOgetBufIndex(fio) >= FIOgetBufDsize(fio))
 	       return(0);
 
-	  if ((FIOgetBufIndex(fio) + newbuflen) > FIOgetBufDsize(fio)) {
-	       newbuflen = FIOgetBufDsize(fio) - FIOgetBufIndex(fio);
-	  }
-	  memcpy(newbuf, fio->buf+FIOgetBufIndex(fio), newbuflen);
+	  if (FIOgetBufDsize(fio) - FIOgetBufIndex(fio) < newbuflen)
+	       newbuflen = (int) (FIOgetBufDsize(fio) - FIOgetBufIndex(fio));
+	  memcpy(newbuf, fio->buf+FIOgetBufIndex(fio), (size_t) newbuflen);
 	  FIOsetBufIndex(fio, FIOgetBufIndex(fio) + newbuflen);
 
 	  return(newbuflen);
@@ -557,8 +660,10 @@ FIOreadbuf_mmap(FileIO *fio, char *newbuf, int newbuflen)
 #endif
 
 /*
- * Read through a buffer, more efficient for character at a time
- * processing.  Not so good for block binary transfers
+ * Read through a buffer, more efficient for character at a time processing.
+ * Not so good for block binary transfers
+ *
+ * Returns -1 with errno set to EINVAL if newbuflen is negative.
  */
 
 int
@@ -569,6 +674,13 @@ FIOreadbuf(FileIO *fio, char *newbuf, int newbuflen)
      char *recvbuf;
      int  bytesread = 0;
 
+     if (newbuflen <= 0) {
+	  if (newbuflen == 0)
+	       return(0);
+	  errno = EINVAL;
+	  return(-1);
+     }
+
 #ifdef MMAP_IO
      if (FIOisMMAPable(fio)) {
 	  return(FIOreadbuf_mmap(fio,newbuf, newbuflen));
@@ -578,10 +690,11 @@ FIOreadbuf(FileIO *fio, char *newbuf, int newbuflen)
      if (FIOgetBufIndex(fio) == -1) {
 
 	  if (fio->buf == NULL)
-	       fio->buf = (char *) malloc(sizeof(char) * FIOBUFSIZE);
+	       fio->buf = (char *) STRalloc(NULL, sizeof(char) * FIOBUFSIZE);
 	  
-	  len = FIOisSocket(fio) ? socket_read(fd, fio->buf, FIOBUFSIZE) :
-	       read(fd, fio->buf, FIOBUFSIZE);
+	  len = (int) (FIOisSocket(fio) ?
+		       socket_read(fd, fio->buf, FIOBUFSIZE) :
+		       read(fd, fio->buf, FIOBUFSIZE));
 	  
 #if defined(FIO_NOMULTIEOF)
 	  if (len < 0 && errno == EPIPE) { /** EOF **/
@@ -589,6 +702,9 @@ FIOreadbuf(FileIO *fio, char *newbuf, int newbuflen)
 	       return(0);
 	  }
 #endif
+
+	  if (len < 0)
+	       return(len);       /** Error, and the buffer stays empty **/
 
 	  FIOsetBufDsize(fio, len);
 	  FIOsetBufIndex(fio, 0);
@@ -607,8 +723,9 @@ FIOreadbuf(FileIO *fio, char *newbuf, int newbuflen)
 	  
 	  if (FIOgetBufIndex(fio) == FIOgetBufDsize(fio) && newbuflen != 0) {
 	       /** Read another buffer **/
-	       len = FIOisSocket(fio) ? socket_read(fd, fio->buf, FIOBUFSIZE) :
-		    read(fd, fio->buf, FIOBUFSIZE);
+	       len = (int) (FIOisSocket(fio) ?
+			    socket_read(fd, fio->buf, FIOBUFSIZE) :
+			    read(fd, fio->buf, FIOBUFSIZE));
 #if defined(FIO_NOMULTIEOF)
 	       if (len < 0 && errno == EPIPE) { /** EOF **/
 		    len = 0;
@@ -620,8 +737,11 @@ FIOreadbuf(FileIO *fio, char *newbuf, int newbuflen)
 		    FIOsetBufIndex(fio,-1);
 		    return(bytesread); /** EOF **/
 	       }
-	       if (len < 0)
-		    return(len);       /** Error **/
+	       if (len < 0) {
+		    /** Error, return what we have so far **/
+		    FIOsetBufIndex(fio,-1);
+		    return(bytesread > 0 ? bytesread : len);
+	       }
 
 	       FIOsetBufDsize(fio, len);
 	       FIOsetBufIndex(fio, 0);
@@ -634,34 +754,46 @@ FIOreadbuf(FileIO *fio, char *newbuf, int newbuflen)
 }
 
 
-/* Read 'n' bytes from a descriptor, non buffered direct into the storage. */
-int
-FIOreadn(FileIO *fio, char   *ptr, int    nbytes)
+/*
+ * Read one byte at a time until we get the byte end, which is stored too, or
+ * have maxlen - 1 bytes.  Then add a NUL.
+ *
+ * Returns the number of bytes read, 0 at the end of the file or if maxlen is
+ * less than 2, or a negative value on an error.  If maxlen is 0 or less, or
+ * we hit EOF or an error before reading anything, ptr isn't touched.
+ *
+ * An error after some bytes ends the data like EOF does, and the next call
+ * returns the error if it's still there.  Control-C always gives an error,
+ * since interruptable_read() only fails once for it.
+ */
+
+static int
+FIOreadto(FileIO *fio, char *ptr, int maxlen, char end)
 {
-     int nleft, nread;
-     int fd = FIOgetfd(fio);
-     
-     nleft = nbytes;
-     while (nleft > 0) {
-	  nread = FIOisSocket(fio) ? socket_read(fd, ptr, nleft) :
-	       read(fd, ptr, nleft);
-#if defined(FIO_NOMULTIEOF)
-          if (nread < 0 && errno == EPIPE) { /** EOF **/
-	       nread = 0;
-	       errno = 0;
+     int n = 0;
+     int rc;
+
+     if (maxlen <= 0)
+	  return(0);
+
+     while (n < maxlen - 1) {
+	  rc = FIOreadbuf(fio, ptr + n, 1);
+	  if (rc < 0) {
+	       if (n == 0 || ControlCpressed)
+		    return(rc);		/* error */
+	       break;			/* error, some data was read */
 	  }
-#endif
-
-	  if (nread < 0)
-	       return(nread);  /* error, return < 0 */
-	  else if (nread == 0) /* EOF */
+	  if (rc == 0) {
+	       if (n == 0)
+		    return(0);		/* EOF, no data read */
+	       break;			/* EOF, some data was read */
+	  }
+	  if (ptr[n++] == end)
 	       break;
-
-	  nleft -= nread;
-	  ptr   += nread;
      }
-     return(nbytes - nleft);
 
+     ptr[n] = '\0';
+     return(n);
 }
 
 
@@ -671,98 +803,68 @@ FIOreadn(FileIO *fio, char   *ptr, int    nbytes)
  * then follow it with a null (the same as fgets(3)).
  * We return the number of characters up to, but not including,
  * the null (the same as strlen(3))
+ *
+ * A line of maxlen bytes or more takes several calls.  Returns 0 at the end
+ * of the file, or a negative value on an error.
  */
 
 int
 FIOreadline(FileIO *fio, char *ptr, int maxlen)
 {
-     int bytesread;
-     int rc;
-     char c;
+     int n = FIOreadto(fio, ptr, maxlen, '\n');
 
-     for (bytesread=1; bytesread < maxlen; bytesread++) {
-	  if ( (rc = FIOreadbuf(fio, &c, 1)) == 1) {
-	       *ptr++ = c;
-	       if (c == '\n')
-		    break;
-	  }
-	  else if (rc == 0) {
-	       if (bytesread == 1)
-		    return(0);	/* EOF, no data read */
-	       else
-		    break;		/* EOF, some data was read */
-	  }
-	  else
-	       return(rc);		/* error */
+     if (n > 0) {
+	  Debug("FIOreadline: %s\n", ptr);
      }
-     
-     *ptr = 0; 				/* Tack a NULL on the end */
-     Debug("FIOreadline: %s\n", (ptr-bytesread));
 
-     return(bytesread);
+     return(n);
 }
 
 
 /*
- * This does the same as readline, except that all newlines and 
- * carriage returns are automatically zapped.
+ * This does the same as readline, except that the line end (LF, CR LF, or a
+ * trailing CR) is automatically zapped.
  *
  * More efficient than doing a readline and a ZapCRLF
+ *
+ * The line end still counts in the number of bytes we return, so an empty
+ * line isn't mistaken for the end of the file.
  */
 
 int 
 FIOreadlinezap(FileIO *fio, char *ptr, int maxlen)
 {
+     int n = FIOreadtoken(fio, ptr, maxlen, '\n');
      int len;
 
-     len = FIOreadtoken(fio, ptr, maxlen, '\n');
-     ptr += len;
-     ptr --;
-     
-     if (len && *ptr == '\r') {
-	  ptr[len] = '\0';
-	  len--;
+     if (n > 0) {
+	  len = (ptr[n - 1] == '\0') ? n - 1 : n;
+	  if (len > 0 && ptr[len - 1] == '\r')
+	       ptr[len - 1] = '\0';
      }
-     return(len);
+     return(n);
 }  
 
 
 /*
  * Read a line from the file/socket, Read the line one byte at a time,
  * looking for the token.  We nuke the token from the returned string.
- * We return the number of characters up to, but not including,
- * the null (the same as strlen(3))
+ *
+ * The token still counts in the number of bytes we return.  Returns 0 at the
+ * end of the file, or a negative value on an error.
  */
 
 int 
 FIOreadtoken(FileIO *fio, char *ptr, int maxlen, char zechar)
 {
-     int bytesread;
-     int rc;
-     char c;
+     int n = FIOreadto(fio, ptr, maxlen, zechar);
 
-     for (bytesread=1; bytesread < maxlen; bytesread++) {
-	  rc = FIOreadbuf(fio, &c, 1);
-	  if (rc == 1) {
-	       *ptr++ = c;
-	       if (c == zechar) {
-		    *(ptr - 1) = '\0';
-		    break;
-	       }
-	  }
-	  else if (rc == 0) {
-	       if (bytesread == 1)
-		    return(0);	/* EOF, no data read */
-	       else
-		    break;		/* EOF, some data was read */
-	  }
-	  else
-	       return(rc);		/* error */
+     if (n > 0) {
+	  if (ptr[n - 1] == zechar)
+	       ptr[n - 1] = '\0';
+	  Debug("readtoken: %s\n", ptr);
      }
-     
-     *ptr = 0; 				/* Tack a NULL on the end */
-     Debug("readtoken: %s\n", (ptr-bytesread));
-     return(bytesread);
+     return(n);
 }
 
 static int
@@ -772,24 +874,25 @@ FIOexecv(char *prog, char **args)
      int    result;
 
 #ifdef VMS
-     int     i = 0;
-     char    buffer[1024];
+     int     i;
+     String  *buffer = STRnew();
 
      /* DCL hog heaven */
-     strcpy(buffer, prog);
-     strcat(buffer, " ");
+     STRset(buffer, prog);
+     STRcat(buffer, " ");
 
-     while (i++) {
-	  if (args[i] == NULL)
-	       break;
-
-	  strcat(buffer, args[i]);
-	  strcat(buffer, " ");
+     for (i = 1; args[i] != NULL; i++) {
+	  STRcat(buffer, args[i]);
+	  STRcat(buffer, " ");
      }
-     result = DCLsystem(buffer);
+     result = DCLsystem(STRget(buffer));
+     STRdestroy(buffer);
 
 #else
+     /* NULL means we couldn't start the process */
      fio = FIOopenProcess(prog, args, NULL);
+     if (fio == NULL)
+	  return(-1);
      result = FIOclose(fio);
 #endif /* VMS */
 
@@ -799,73 +902,64 @@ FIOexecv(char *prog, char **args)
 
 /*
  * Do the minimal shell/dcl processing
+ *
+ * This splits cmd into arguments at spaces and tabs.  Quotes work like in the
+ * shell, except that a backslash inside quotes or at the end of cmd is an
+ * ordinary character.
+ *
+ * Returns an array that ends with NULL, or NULL if cmd is NULL or there is no
+ * memory.  It's all one block of memory, so the caller only frees the array.
  */
 
 static char **
-FIOgetargv(char *cmd)
+FIOgetargv(const char *cmd)
 {
-     int           inquote = 0;
-     int           insquote = 0;
-     int           i;
-     static char  *argv[256];		/* Sufficient for now.. */
+     char          quote = '\0';	/* The open quote character */
+     boolean       inarg = FALSE;
+     char        **argv;
      int           argc = 0;
-     char          buf[256];
-     char         *cp = buf;
+     size_t        len, maxargs;
+     char         *cp;
 
-     if (cmd == NULL || strlen(cmd) >= 245)
+     if (cmd == NULL)
 	  return(NULL);
 
-     for (i=0; cmd[i] != '\0'; i++) {
+     /* Each argument but the last uses at least two bytes of cmd */
+     len     = strlen(cmd);
+     maxargs = len / 2 + 2;
+     argv    = (char **) malloc(maxargs * sizeof(char *) + len + 1);
+     if (argv == NULL)
+	  return(NULL);
 
-	  switch (cmd[i]) {
+     cp = (char *) (argv + maxargs);
 
-	  case ' ': case '\t':
+     for (; *cmd != '\0'; cmd++) {
+	  if (quote == '\0' && (*cmd == ' ' || *cmd == '\t')) {
 	       /* Separators */
-	       if (insquote || inquote) {
-		    *cp = cmd[i]; cp++;
-		    break;
-	       } else {
-		    *cp = '\0';
-		    argv[argc++] = strdup(buf);
-		    cp = buf;
+	       if (inarg)
+		    *cp++ = '\0';
+	       inarg = FALSE;
+	       continue;
+	  }
 
-		    /** Get rid of any other whitespace **/
-		    while (cmd[i+1] == ' ' || cmd[i+1] == '\t')
-			 i++;
-	       }
-	       break;
+	  if (!inarg) {
+	       argv[argc++] = cp;
+	       inarg = TRUE;
+	  }
 
-	  case '"':
-	       if (!insquote)
-		    inquote = 1-inquote;
-	       break;
-	       
-	  case '\'':
-	       if (!inquote)
-		    insquote = 1-insquote;
-	       break;
-
-	  case '\\':
-	       /* Quote next character if not in quotes */
-	       if (insquote || inquote) {
-		    *cp = cmd[i]; cp++;
-	       } else {
-		    *cp = cmd[i+1]; cp++; i++;
-	       }
-
-	       break;
-
-	  default:
-	       *cp = cmd[i]; cp++;
-	       break;
+	  if (quote != '\0' && *cmd == quote)
+	       quote = '\0';
+	  else if (quote == '\0' && (*cmd == '"' || *cmd == '\''))
+	       quote = *cmd;
+	  else {
+	       if (quote == '\0' && *cmd == '\\' && cmd[1] != '\0')
+		    cmd++;
+	       *cp++ = *cmd;
 	  }
      }
-     if (buf != cp) {
-	  *cp = '\0';
-	  argv[argc++] = strdup(buf);
-     }
+     *cp = '\0';
      argv[argc] = NULL;
-     
+
      return(argv);
 }
 
@@ -876,10 +970,10 @@ FIOgetargv(char *cmd)
  */
 
 int
-FIOsystem(char *cmd)
+FIOsystem(const char *cmd)
 {
      char **argv;
-     int    result, i;
+     int    result;
 
 #ifdef VMS
      return(DCLsystem(cmd));
@@ -889,11 +983,11 @@ FIOsystem(char *cmd)
 	  return(-1);
 
      argv = FIOgetargv(cmd);
+     if (argv == NULL)
+	  return(-1);
 
-     result = FIOexecv(argv[0], argv);
-     
-     for (i=0; argv[i] != NULL; i++)
-	  free(argv[i]);
+     result = (argv[0] == NULL) ? -1 : FIOexecv(argv[0], argv);
+     free(argv);
 
      return(result);
 #endif
@@ -902,11 +996,107 @@ FIOsystem(char *cmd)
 
 
 /*
+ * Return a copy of arg with value in place of each %s.  The caller frees it.
+ */
+
+static char *
+FIOsubst(const char *arg, const char *value)
+{
+     const char *cp;
+     char       *result, *out;
+     size_t      len = strlen(value);
+     size_t      size = strlen(arg) + 1;
+
+     for (cp = arg; (cp = strstr(cp, "%s")) != NULL; cp += 2)
+	  size += len;
+
+     result = out = STRalloc(NULL, size);
+     while (*arg != '\0') {
+	  if (arg[0] == '%' && arg[1] == 's') {
+	       memcpy(out, value, len);
+	       out += len;
+	       arg += 2;
+	  } else
+	       *out++ = *arg++;
+     }
+     *out = '\0';
+     return(result);
+}
+
+
+/*
+ * Like FIOsystem(), but for a command that gets text from a server or a user.
+ *
+ * We split cmd into arguments first.  Then value replaces each %s after the
+ * name of the program, and the strings in more, a list that ends with NULL,
+ * are added at the end.  Spaces and quotes in them have no effect, but the
+ * caller still has to refuse text that the program would take as an option.
+ *
+ * value and more can be NULL.  VMS has no argument lists, so there the caller
+ * has to refuse text that could change the command.
+ */
+
+int
+FIOsystemargs(const char *cmd, const char *value, char *const *more)
+{
+     int    result, i;
+#ifdef VMS
+     String *line = STRnew();
+     char   *cp;
+
+     cp = FIOsubst((cmd == NULL) ? "" : cmd, (value == NULL) ? "%s" : value);
+     STRset(line, cp);
+     free(cp);
+     for (i = 0; more != NULL && more[i] != NULL; i++) {
+	  STRcat(line, " ");
+	  STRcat(line, more[i]);
+     }
+     result = DCLsystem(STRget(line));
+     STRdestroy(line);
+#else
+     char   **words, **argv;
+     int    nwords, nmore;
+
+     words = FIOgetargv(cmd);
+     if (words == NULL)
+	  return(-1);
+     if (words[0] == NULL) {
+	  free(words);
+	  return(-1);
+     }
+
+     for (nwords = 0; words[nwords] != NULL; nwords++)
+	  ;
+     for (nmore = 0; more != NULL && more[nmore] != NULL; nmore++)
+	  ;
+
+     argv = (char **) STRalloc(NULL, ((size_t) nwords + (size_t) nmore + 1) *
+			       sizeof(char *));
+     argv[0] = words[0];
+     for (i = 1; i < nwords; i++)
+	  argv[i] = (value == NULL) ? words[i] : FIOsubst(words[i], value);
+     for (i = 0; i < nmore; i++)
+	  argv[nwords + i] = more[i];
+     argv[nwords + nmore] = NULL;
+
+     result = FIOexecv(argv[0], argv);
+
+     if (value != NULL)
+	  for (i = 1; i < nwords; i++)
+	       free(argv[i]);
+     free(argv);
+     free(words);
+#endif
+     return(result);
+}
+
+
+/*
  * Similar to popen...
  */
 
 FileIO
-*FIOopenCmdline(char *cmd, char *rw)
+*FIOopenCmdline(const char *cmd, const char *rw)
 {
      char   **argv;
      FileIO *fio;
@@ -918,9 +1108,12 @@ FileIO
 	  cmd++;
 
      argv = FIOgetargv(cmd);
+     if (argv == NULL)
+	  return(NULL);
 
      fio = FIOopenProcess(argv[0], argv, rw);
-     
+     free(argv);
+
      return(fio);
 }
 

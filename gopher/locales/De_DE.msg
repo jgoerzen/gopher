@@ -1,20 +1,22 @@
+$ codeset=ISO-8859-1
+$set 1
 
 $quote "
 
-$
+$ 
 $ Translation into the German language on 94/08/12 by:
 $ Deutsche Uebersetzung am 12.08.94 von:
-$
+$ 
 $ NET Network Expert Team GmbH
 $ Figarostr. 3
 $ D-70597 Stuttgart
 $ Tel. +49 711 9768921
 $ Fax. +49 711 9768933
-$
+$ 
 
-$
+$ 
 $ Welcome message...
-$
+$ 
 
 $ --- some problems here with \n
 $ 1 "Willkommen in der wunderbaren Welt des Gopher!\n\n"
@@ -27,12 +29,12 @@ $ 7 "Zum fortfahren Eingabetaste drücken\n"
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "Kann Gopher-Konfigurationsdatei nicht schreiben!!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 $ --- some problems here with \n
 $ 9 "Aufruf: %s [-sSbDr] [-T typ] [-p pfad] [-t titel] [hostname port]+\n"
@@ -45,9 +47,9 @@ $ 15 "     -b      Lesezeichen zuerst\n"
 $ 16 "     -r      Entfernter Benutzer\n"
 $ 17 "     -D      Debug-Modus\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "Betrachter-Hilfe"
 19 "u, ^G, Pfeil-links     : Zurück zur Auswahl"
@@ -76,9 +78,9 @@ $
 32 "Druckanwendungen konfigurieren"
 33 "Neuen Inhaltstyp definieren"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 
 34 "Warnung!!!!!, Sie sind dabei, das Internet Gopher Programm"
 35 "zu verlassen und sich an einen anderen Host anzuschließen."
@@ -89,9 +91,9 @@ $
 40 "Verbindung nach %.40s mittels %s."
 41 "Verwenden Sie den Zugang \"%.40s\" zum anmelden"
 
-$
+$ 
 $ HTML menu
-$
+$ 
 
 42 "Warnung!!!!!, Sie sind dabei, das Internet Gopher Programm"
 43 "zu verlassen und einen HTML-Betrachter aufzurufen.  Verwenden Sie"
@@ -99,15 +101,15 @@ $
 45 "Nach Beenden des Betrachters kommen Sie in den Internet"
 46 "Gopher Klienten zurück."
 
-$
+$ 
 $ Other html msgs
-$
+$ 
 
 47 "Bedaure, dieser Klient unterstützt kein HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 
 48 "Bedaure, kann keinen Administrator für diesen Artikel finden!"
 
@@ -277,9 +279,9 @@ $ 188 "Gopher: Keine Daten für Hauptmenü, kann nicht fortfahren\n"
 198 "[Hilfe: ^-]  [Abbruch: ^G]"
 199 "  [Wert ändern: Leerzeichen]  [Liste: l]"
 200 "Treffen Sie Ihre Auswahl"
-$
+$ 
 $ Choose menu..
-$
+$ 
 
 201 "Formular-Hilfe"
 202 "^G            : Abbruch"
@@ -308,14 +310,14 @@ $ Default language/region gopher+ view to choose
 
 222 "De_DE"
 
-$
+$ 
 $ A message that asks the User if they speak this language..
-$
+$ 
 232 "Spraeken zie Deutcsh?"
 
-$
+$ 
 $ Add to post-pager option list in SecureMode and NoShellMode
-$
+$ 
 237 ", %sD%s zum herunterladen:"
 238 ", <D> zum herunterladen:"
 

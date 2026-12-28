@@ -1,12 +1,14 @@
-$
+$ codeset=ISO-8859-1
+$set 1
+$ 
 $ Translation courtesy of Sylvie St. Georges <St-Georges.Sylvie@uqam.ca>
 $ Fixes by Eddy.Beliveau@hec.ca
-$
+$ 
 
 
-$
+$ 
 $ Welcome message...
-$
+$ 
 
 $quote "
 
@@ -21,12 +23,12 @@ $quote "
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "Impossible d'écrire dans le fichier de configuration de gopher!!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 9 "Usage: %s [-sSbDr] [-T type] [-p chemin] [-t titre] [serveur] [port]+\n"
 10 "     -s        Mode sécuritaire, utilisateurs sans code d'accès\n"
@@ -38,9 +40,9 @@ $
 16 "     -r        Utilisateur avec accès à distance\n"
 17 "     -D        Mode d'épuration\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "Aide pour le défileur d'écran"
 19 "u, ^G, flèche vers la gauche          : Retourne au menu"
@@ -67,9 +69,9 @@ $
 32 "Configuration pour l'impression"
 33 "Nouveau type de contenu" 
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "Attention!!!!!, vous allez quitter le programme"
 35 "Gopher pour vous connecter sur un autre ordinateur."
 36 "En cas de problème, pressez simultanément les touches"
@@ -78,22 +80,22 @@ $
 39 "Connexion à %.40s, port %d par %s."
 40 "Connexion à %.40s par %s."
 41 "Au login, utilisez le nom d'usager \"%.40s\""
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "Attention!!!!!, vous allez quitter le client Gopher"
 43 "pour vous connecter à un lecteur de fichiers HTML." 
 44 "Consultez l'aide HTML pour une description des commandes."
 45 "En quittant le lecteur HTML, vous retournerez au client"
 46 "Gopher."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "Désolé, ce client ne supporte pas HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "Désolé, aucun administrateur pour cet élément!"
 
 $ 
@@ -112,7 +114,7 @@ $
 59 " pour menu Précédent"
 60 "%s: Aucune information disponible dans le menu principal,\n impossible de continuer\n"
 61 "%sm%s courrier, %sD%s télécharger, %ss%s sauvegarder, ou %sp%s"
-62  ", %sm%s courrier, %sD%s télécharger:"
+62 ", %sm%s courrier, %sD%s télécharger:"
 63 ", <m> courrier, <D> télécharger:"
 64 ",\n   <m> courrier, <D> télécharger, <s> sauvegarder, ou <p> imprimer:"
 65 "Erreur de syntaxe dans l'adresse..."
@@ -220,7 +222,7 @@ $
 167 "Impossible d'accéder au DCL!"
 168 "Impossible d'accéder au shell implicite!"
 169 "Passage au DCL. Quittez (logout) pour revenir à Gopher.\n"
-170 "Passage au shell implicite.  Tapez 'exit' pour revenir à Gopher.\ n\n"
+170 "Passage au shell implicite.  Tapez 'exit' pour revenir à Gopher.\n\n"
 171 "Préparez la réception pour la saisie d'écran ...\n\n"
 172 "Préparez la réception pour le téléchargement...\n"
 173 "Problème de système, impossible d'envoyer du courrier"
@@ -251,9 +253,9 @@ $
 198 "[Aide: ^-]  [Annuler: ^G]"
 199 "[Valeurs(défilement): Espace]  [Valeurs(liste): l]"
 200 "Choisissez"
-$
+$ 
 $ Choose menu...
-$
+$ 
 201 "Aide pour formulaire"
 202 "^G                      : Annuler"
 203 "Flèche vers le bas, ^N  : Choix suivant"
@@ -285,17 +287,17 @@ $                      If CONF.H defines GOPHERHELP_SECURE, make sure you
 $                      have a separate file for secure users' help that
 $                      doesn't document features they're not allowed to use.
 $  For VMS:
-$
+$ 
 223 "GopherP_Dir:gopher_hlp.Fr"
 224 "GopherP_Dir:gopher_hlp_secure.Fr"
-$
+$ 
 $  For Unix:
-$
+$ 
 225 "/usr/local/lib/gopher.hlp.Fr"
 226 "/usr/local/lib/gopher.hlp_secure.Fr"
-$
+$ 
 $ Gripe Enhancements
-$
+$ 
 227 "Désolé, on ne peut envoyer vos commentaires à l'administrateur"
 228 "On ne peut envoyer du courrier à une adresse non définie"
 229 "En ce qui concerne l'élément Gopher suivant:\n"

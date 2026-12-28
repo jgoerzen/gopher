@@ -79,23 +79,10 @@
 #  endif
 #  include <netdb.h>
 #endif  /* not VMS */
+#include <stddef.h>
 
 
-#ifndef MAXHOSTNAMELEN
-#  define MAXHOSTNAMELEN                (64)
-#endif
-
-
-
-
-void SOCKlinger(int sockfd, boolean onoff);
-int  SOCKbind_to_port(int port);
 int  SOCKconnect(char *hostname, int port);
-int  SOCKlisten(struct sockaddr_in * We);
-int  SOCKaccept(int s, struct sockaddr_in we);
-void SOCKnetnames(int  sockfd, char *host_name, char *ipnum);
-char *SOCKgetDNSname(char *gdchost);
-int  SOCKgetPort(int fd);
 
 #define ErrSocketGetService 	-1
 #define ErrSocketGetHost	-2

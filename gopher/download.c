@@ -133,6 +133,7 @@
 
 
 #include "gopher.h"
+#include <limits.h>
 #include "Stat.h"
 #include "download.h"
 
@@ -150,7 +151,7 @@
 
 #include "fileio.h"		/* For FIOsystem() */
 
-static char *DLnames[] = {
+static const char *const DLnames[] = {
      "Zmodem",
      "Ymodem",
      "Xmodem-1K",
@@ -160,7 +161,7 @@ static char *DLnames[] = {
      NULL
      };
 
-static char *DLcmds[] = { /* Cmds for ascii files: FILE */
+static const char *const DLcmds[] = { /* Cmds for ascii files: FILE */
      "sz ",
      "sb ",
      "sx -k ",
@@ -174,7 +175,7 @@ static char *DLcmds[] = { /* Cmds for ascii files: FILE */
      NULL
      };
 
-static char *DLcmdB[] = {     /* Cmds for binary files */
+static const char *const DLcmdB[] = {     /* Cmds for binary files */
      "sz ",
      "sb ",
      "sx -k ",
@@ -188,14 +189,65 @@ static char *DLcmdB[] = {     /* Cmds for binary files */
      NULL
      };
 
+/*
+ * Return the name of the working directory, or NULL if we can't get it.  The
+ * caller frees it.
+ */
+
+static char *
+Current_dir(void)
+{
+#ifdef HAVE_GETCWD
+     size_t size = 256;
+     char   *dir = NULL;
+
+     for (;;) {
+	  dir = STRalloc(dir, size);
+	  if (getcwd(dir, size) != NULL)
+	       return(dir);
+	  if (errno != ERANGE || size > (size_t) INT_MAX / 2) {
+	       free(dir);
+	       return(NULL);
+	  }
+	  size *= 2;
+     }
+#else
+#ifdef HAVE_GET_CURRENT_DIR_NAME
+     return(get_current_dir_name());
+#else
+     char *dir = STRalloc(NULL, MAXPATHLEN + 2);
+
+     if (getwd(dir) == NULL) {
+	  free(dir);
+	  return(NULL);
+     }
+     return(dir);
+#endif /* HAVE_GET_CURRENT_DIR_NAME */
+#endif /* HAVE_GETCWD */
+}
+
+/*
+ * Change to the directory cwd and free cwd
+ */
+
+static void
+Restore_cwd(char *cwd)
+{
+     if (cwd != NULL && chdir(cwd) != 0)
+	  CursesErrorMsg("Can't change to the previous directory");
+
+     free(cwd);
+}
+
 void
 Download_file(GopherObj *gs)
 {
      int    choice;
      char   tmpfilename[512], *cp;
-     char   command[512];
+     const char *name;
+     char   *args[2];
      char   *curcwd;
-     int    start, end;
+     time_t start, end;
      struct stat buf;
 
      switch (GSgetType(gs)) {
@@ -219,16 +271,14 @@ Download_file(GopherObj *gs)
      
      
      /*** Get a reasonable tmp file name ***/
-     cp = GSgetPath(gs);
-     if (cp != NULL) {
-	  if ((cp = strrchr(cp,'/')) != NULL)
-	       strcpy(tmpfilename, cp+1);
-	  else
-	       strcpy(tmpfilename,GSgetTitle(gs));
-     } else {
-	  strcpy(tmpfilename,GSgetTitle(gs));
-     }	  
-	  
+     name = GSgetPath(gs);
+     if (name != NULL)
+	  name = strrchr(name, '/');
+     if (name != NULL)
+	  name++;
+     else if ((name = GSgetTitle(gs)) == NULL)
+	  name = "";
+     snprintf(tmpfilename, sizeof(tmpfilename), "%s", name);
 
 #ifdef VMS
      VMSfile(tmpfilename);
@@ -247,42 +297,36 @@ Download_file(GopherObj *gs)
 	  }
      }
 
-#ifdef HAVE_GETCWD
-     curcwd = getcwd(NULL, 0);
-#else
-#ifdef HAVE_GET_CURRENT_DIR_NAME
-     curcwd = get_current_dir_name();
-#else
-     curcwd = (char *) malloc(MAXPATHLEN + 2);
-     if (!curcwd) {
-         CursesErrorMsg("Out of memory.");
-         return;
+     curcwd = Current_dir();
+     if (curcwd == NULL) {
+	  CursesErrorMsg("Can't find the current directory");
+	  return;
      }
-
-     getwd(curcwd);
-#endif /* HAVE_GET_CURRENT_DIR_NAME */ 
-#endif
 
 #ifdef VMS
      if (chdir("SYS$SCRATCH")!=0) {
 	  CursesErrorMsg(Gtxt("Can't write to SYS$SCRATCH!",69));
+	  free(curcwd);
 	  return;
      }
 #else
      if (chdir("/tmp")!=0) {
 	  CursesErrorMsg(Gtxt("Can't write to the /tmp directory!",70));
+	  free(curcwd);
 	  return;
      }
 #endif
 
      /** Make sure we don't overwrite an existing file ... **/
      while (stat(tmpfilename, &buf) == 0) {
-	  int len = strlen(tmpfilename);
+	  size_t len = strlen(tmpfilename);
 
-	  if (tmpfilename[len-1] == '-') {
-	       tmpfilename[len] = tmpfilename[len] + 1;
-	  } else
-	       strcat(tmpfilename, "-1");
+	  if (len + sizeof("-1") > sizeof(tmpfilename)) {
+	       CursesErrorMsg(Gtxt("File didn't transfer successfully",88));
+	       Restore_cwd(curcwd);
+	       return;
+	  }
+	  snprintf(tmpfilename + len, sizeof(tmpfilename) - len, "-1");
      }
 
      /*** Retrieve the file ***/
@@ -292,57 +336,55 @@ Download_file(GopherObj *gs)
      
      if (stat(tmpfilename, &buf) < 0) {
 	  CursesErrorMsg(Gtxt("File didn't transfer successfully",88));
+	  Restore_cwd(curcwd);
 	  return;
      }
 
      /*** Now start the download ... ***/
-     if (GSisText(gs, NULL))
-	  strcpy(command, DLcmds[choice]);
-     else
-	  strcpy(command, DLcmdB[choice]);
-
-     strcat(command, tmpfilename);
+     args[0] = tmpfilename;
+     args[1] = NULL;
      
      CURexit(CursesScreen);
 
      printf(Gtxt(" Downloading %d bytes",233), (int)buf.st_size);
-     printf(Gtxt("    1200bps: %ld minutes\n",234),
-            (long) (buf.st_size/(120*60)));
-     printf(Gtxt("    2400bps: %ld minutes\n",235), (long) (buf.st_size/(240*60)));
-     printf(Gtxt("   14400bps: %ld minutes\n\n",236),
-            (long) (buf.st_size/(1440*60)));
+     printf(Gtxt("    1200bps: %d minutes\n",234),
+            (int) (buf.st_size/(120*60)));
+     printf(Gtxt("    2400bps: %d minutes\n",235),
+            (int) (buf.st_size/(240*60)));
+     printf(Gtxt("   14400bps: %d minutes\n\n",236),
+            (int) (buf.st_size/(1440*60)));
 
      if (choice == 5) {
-	  printf(Gtxt("Start your capture now...\n\n",171));
-	  printf(Gtxt("Press <RETURN> when you're ready\n",121));
+	  fputs(Gtxt("Start your capture now...\n\n",171), stdout);
+	  fputs(Gtxt("Press <RETURN> when you're ready\n",121), stdout);
 	  fflush(stdout);
 	  getchar();
      } else {
-	  printf(Gtxt("Start your download now...\n",172));
+	  fputs(Gtxt("Start your download now...\n",172), stdout);
 	  fflush(stdout);
      }
 
      start = time(NULL);
 
-     if (FIOsystem(command))
-	  printf(Gtxt("\nDownload could not be completed, sorry... \n",183));
+     if (FIOsystemargs(GSisText(gs, NULL) ? DLcmds[choice] : DLcmdB[choice],
+		       NULL, args))
+	  fputs(Gtxt("\nDownload could not be completed, sorry... \n",
+		     183), stdout);
      else {
 	  end = time(NULL);
 	  if (end == start)
 	       end++;
      
 	  printf(Gtxt("\nDownload Complete. %d total bytes, %d bytes/sec\n",182),
-		 (int)buf.st_size, ((int)buf.st_size)/(end-start));
+		 (int)buf.st_size, (int) (buf.st_size / (end - start)));
      }
 
      unlink(tmpfilename);
-     chdir(curcwd);
-     printf(Gtxt("Press <RETURN> to continue",121));
+     fputs(Gtxt("Press <RETURN> to continue",120), stdout);
      fflush(stdout);
      getchar();
      CURenter(CursesScreen);
-     free(curcwd);
-     
+     Restore_cwd(curcwd);
 }
 
 #ifndef VMS
@@ -351,87 +393,74 @@ Download_file(GopherObj *gs)
 void
 BuiltinDownload(char *dirname)
 {
-     char *names[99];
+     char **names;
      DIR  *thedir;
      struct dirent *entry = NULL;
      struct stat buf;
      int fcount=0, choice;
-     char *tmppath;
+     String *path;
+     char *cwd;
      GopherObj *gs;
 
-     thedir = opendir(dirname);
-     chdir(dirname);
-     
-     if (thedir == NULL) {
+     if (dirname == NULL || chdir(dirname) < 0 ||
+	 (thedir = opendir(".")) == NULL) {
 	  CursesErrorMsg("Cannot Open the directory");
 	  return;
      }
 
+     names = (char **) STRalloc(NULL, sizeof(char *));
+
      for (entry = readdir(thedir); entry != NULL; entry = readdir(thedir)) {
 
-	  stat(entry->d_name, &buf);
+	  if (*(entry->d_name) ==  '.' || stat(entry->d_name, &buf) < 0 ||
+	      S_ISDIR(buf.st_mode))
+	       continue;
 
-	  if (*(entry->d_name) !=  '.' && !S_ISDIR(buf.st_mode)) 
-	       names[fcount++] = strdup(entry->d_name);
-
+	  /* Leave room for the NULL at the end */
+	  names = (char **) STRalloc((char *) names,
+				     ((size_t) fcount + 2) * sizeof(char *));
+	  names[fcount++] = STRdupl(entry->d_name);
      }
+     closedir(thedir);
 
      names[fcount] = NULL;
-     choice = CURChoice(CursesScreen, "Choose a File to Download", names, 
-	       "Choose a File to Download", 0);
+     choice = CURChoice(CursesScreen, "Choose a File to Download",
+			(const char *const *) names,
+			"Choose a File to Download", 0);
 
-     if (choice ==-1)
-	  return;
+     if (choice != -1) {
+	  cwd = Current_dir();
+	  if (cwd == NULL)
+	       CursesErrorMsg("Can't find the current directory");
+	  else {
+	       path = STRnew();
+	       STRset(path, cwd);
+	       STRcat(path, "/");
+	       STRcat(path, names[choice]);
+	       free(cwd);
 
-     gs = GSnew();
-     GSplusnew(gs);
-
-     GSsetPath(gs, names[choice]);
-
-#ifdef HAVE_GETCWD
-     tmppath = getcwd(NULL, 0);
-#else
-#ifdef HAVE_GET_CURRENT_DIR_NAME
-     tmppath = get_current_dir_name(); 
-#else
-     tmppath = (char*)malloc(MAXPATHLEN * 3 + 2);
-     if ( !tmppath ) {
-        CursesErrorMsg("Cannot allocate memory");
-     return;
+	       gs = GSnew();
+	       GSplusnew(gs);
+	       GSsetPath(gs, names[choice]);
+	       GSsetLocalFile(gs, STRget(path));
+	       GSsetLocalView(gs, "application/octet-stream");
+	       GSsetTitle(gs, names[choice]);
+	       GSsetType(gs, '9');
+	       GSaddView(gs, "application/octet-stream", "", 0);
+	       Download_file(gs);
+	       GSsetLocalFile(gs, NULL);
+	       GSdestroy(gs);
+	       STRdestroy(path);
+	  }
      }
 
-     getwd(tmppath);
-#endif
-#endif
-
-#if defined(HAVE_GETCWD) || defined(HAVE_GET_CURRENT_DIR_NAME)
-     if ( sizeof(tmppath) <= (strlen(tmppath) + strlen(names[choice]) + 1) )
-        tmppath = realloc(tmppath,sizeof(tmppath) + strlen(names[choice] + 1));
-     if ( !tmppath ) {
-        CursesErrorMsg("Out of memory");
-	return;
-     }
-#endif
-
-     strcat(tmppath, "/");
-     strcat(tmppath, names[choice]);
-
-     GSsetLocalFile(gs, tmppath);
-     GSsetLocalView(gs, "application/octet-stream");
-     GSsetTitle(gs, names[choice]);
-     GSsetType(gs, '9');
-     GSaddView(gs, "application/octet-stream", "", 0);
-     Download_file(gs);
-
-     for (fcount = 0; names[fcount] != NULL;) {
-	  free(names[fcount++]);
-     }
-
-     free(tmppath);
+     for (fcount = 0; names[fcount] != NULL; fcount++)
+	  free(names[fcount]);
+     free(names);
 }
 #else
 void
-BuiltinDownload()
+BuiltinDownload(void)
 {
      ;
 }

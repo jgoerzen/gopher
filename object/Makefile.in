@@ -5,13 +5,14 @@ VPATH = @srcdir@
 include ../Makefile.config
 
 
-CCFLAGS	= $(OPT) @CFLAGS@ $(INTLOPTS) $(DEBUGGING) $(WAISTYPE) $(SOCKSFLAGS) -I.. -I$(srcdir)  -I$(top_srcdir) 
+CCFLAGS	= $(OPT) @CFLAGS@ $(INTLOPTS) $(DEBUGGING) $(WAISTYPE) $(SOCKSFLAGS) \
+	$(INCFLAG).. $(INCFLAG)$(srcdir) $(INCFLAG)$(top_srcdir) 
 
 OBJS	= STRstring.o GDgopherdir.o GSgopherobj.o \
 	  DAarray.o   VIews.o       BLblock.o \
 	  Sockets.o   util.o        compatible.o \
-	  url.o       Debug.o       Regex.o \
-	  fileio.o    Locale.o      RBTree.o
+	  url.o       Debug.o \
+	  fileio.o    Locale.o      BUFcopy.o
 
 
 TARGET	= libgopher.a libgopher.so.0.1
@@ -29,7 +30,7 @@ shared:
 	touch shared
 
 
-.c.o: $(OBJS)
+.c.o:
 	@CC@ $(CCFLAGS) $(PIC) -c $<
 	@-if [ -d shared-sun ]; then \
 		echo "Building shared version of $@"; \
@@ -80,7 +81,7 @@ Locale.o: $(srcdir)/Locale.h $(srcdir)/Locale.c
 install:
 	@-if [ -f *.so.* ]; then \
 	  echo "Installing Sun shared gopher library" ;\
-	  @INSTALL@ libgopher.so.0.1 $(CLIENTLIB); \
-	  @INSTALL@ libgopher.a $(CLIENTLIB); \
+	  @INSTALL@ libgopher.so.0.1 $(DESTDIR)$(CLIENTLIB); \
+	  @INSTALL@ libgopher.a $(DESTDIR)$(CLIENTLIB); \
 	fi
 

@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'release/*'
+
+permissions:
+  contents: write
+
+jobs:
+  # Release asset/label names have the version in them (such as
+  # gopher-linux-amd64-3.0.20), which is the pushed tag without the leading
+  # "release/".  It takes a run step to get that, so it can't go right in
+  # the matrix definitions below.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Derive version from tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#release/}" >> "$GITHUB_OUTPUT"
+
+  build-and-test:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      upload-artifact: true
+      version: ${{ needs.version.outputs.version }}
+
+      # This has more platforms than the PR/push matrix in ci.yml: Linux
+      # (dynamic and static on amd64 and arm64, static on armhf and i386)
+      # and macOS.  The labels for the BSD binaries are in ci.yml.  Every
+      # release binary is tested.
+      #
+      # The static binaries use musl, so they don't depend on the glibc of
+      # the build host.  ci.yml cross-builds armhf on the arm64 runner, and
+      # builds i386 in a Debian container for the i486 instruction set.
+      matrix: >-
+        [
+        {"os":"ubuntu-24.04","platform":"linux","arch":"amd64","label":"gopher-linux-amd64-${{ needs.version.outputs.version }}"},
+        {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","label":"gopher-linux-arm64-${{ needs.version.outputs.version }}"},
+        {"os":"ubuntu-24.04","platform":"linux","arch":"amd64","libc":"musl","label":"gopher-linux-amd64-static-${{ needs.version.outputs.version }}"},
+        {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","libc":"musl","label":"gopher-linux-arm64-static-${{ needs.version.outputs.version }}"},
+        {"os":"ubuntu-24.04-arm","platform":"linux","arch":"armhf","libc":"musl","label":"gopher-linux-armhf-static-${{ needs.version.outputs.version }}"},
+        {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"gopher-linux-i386-static-${{ needs.version.outputs.version }}"},
+        {"os":"macos-latest","platform":"macos","arch":"arm64","label":"gopher-macos-arm64-${{ needs.version.outputs.version }}"}
+        ]
+
+  # Package the assets for every platform, and upload them all with a
+  # single softprops/action-gh-release call.
+  #
+  # gopher looks for gopher.rc, gopherremote.rc, and gopher.hlp in
+  # /usr/local/etc, the configure default.
+  release:
+    needs: [version, build-and-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          # Must match the labels in the build-and-test matrix above and
+          # the labels of the BSD jobs in ci.yml.
+          pattern: gopher-*-${{ needs.version.outputs.version }}
+          path: artifacts
+
+      - name: Package
+        run: |
+          for dir in artifacts/*/; do
+            label="$(basename "$dir")"
+            mkdir "$label"
+            cp README COPYING copyright doc/changelog.md doc/*.[15] \
+              gopher/gopher.rc gopher/gopherremote.rc gopher/gopher.hlp \
+              "$label/"
+            install -m 0755 "$dir/gopher" "$dir/gophfilt" "$label/"
+            tar czf "$label.tar.gz" "$label"
+          done
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          files: gopher-*.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # This runs once all the binaries are uploaded, so it can get them from
+  # the release instead of packaging them again.  It also covers GitHub's
+  # source archives, which we download, since git archive might not give us
+  # the same bytes.
+  checksums:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download binary release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'gopher-*.tar.gz' --dir dl
+
+      - name: Download source archives
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY"
+          base="$base/archive/refs/tags/$GITHUB_REF_NAME"
+          curl -sSfL -o "dl/gopher-$VERSION.tar.gz" "$base.tar.gz"
+          curl -sSfL -o "dl/gopher-$VERSION.zip" "$base.zip"
+
+      - name: Generate SHA256SUMS
+        run: (cd dl && sha256sum *) > SHA256SUMS
+
+      - name: Upload SHA256SUMS
+        uses: softprops/action-gh-release@v3
+        with:
+          files: SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

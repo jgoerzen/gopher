@@ -11,20 +11,19 @@
 **  This is the public-domain AT&T getopt(3) code.  Hacked by Rich and by Jim.
 */
 
+#include "config.h"
 #include "String.h"
 
 /*LINTLIBRARY*/
 #include <stdio.h>
 
 #define ERR(s, c)       if(opterr){\
-        extern int write();\
+        extern int write(int, const void *, unsigned);\
         char errbuf[2];\
-        errbuf[0] = c; errbuf[1] = '\n';\
+        errbuf[0] = (char) c; errbuf[1] = '\n';\
         (void) write(2, argv[0], (unsigned)strlen(argv[0]));\
         (void) write(2, s, (unsigned)strlen(s));\
         (void) write(2, errbuf, 2);}
-
-extern char *strchr();
 
 int	opterr = 1;
 int	optind = 1;
@@ -32,9 +31,7 @@ int	optopt;
 char	*optarg;
 
 int
-getopt(argc, argv, opts)
-int	argc;
-char	**argv, *opts;
+getopt(int argc, char **argv, char *opts)
 {
 	static int sp = 1;
 	register int c;

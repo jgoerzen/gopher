@@ -64,6 +64,11 @@ If the command starts with the vertical bar (|) the command will be
 executed immediately and the document will be sent to the commands
 standard input.  Note this feature does not work on VMS.
 
+If the display command ends with an ampersand (&), or is the command for
+audio/basic items, it will be run in the background while you continue to use
+the client.  Such a command can't use the terminal.  Note this feature does
+not work on VMS.
+
 If the display command is set to 'builtin', then the text file pager
 inside the gopher client will be used to display the item.
 
@@ -89,7 +94,7 @@ Sample gopherrc file:
  Bookmarks:
  Type=1
  Name=Bookmark #1
- Host=gopher.tc.umn.edu
+ Host=gopherproject.org
  Port=70
  Path=
  #

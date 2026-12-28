@@ -116,20 +116,24 @@ struct block_struct
 #define BLgetDatatype(a)    ((a)->datatype)
 
 /**** Prototype declarations. ****/
-Blockobj *BLnew();
+Blockobj *BLnew(void);
 void      BLdestroy(Blockobj *bl);
 void      BLinit(Blockobj *bl);
 void      BLcpy(Blockobj *dest, Blockobj *orig);
+void *BLnewDA(void);
+void  BLinitDA(void *elem);
+void  BLdestroyDA(void *elem);
+void  BLcpyDA(void *dest, void *orig);
 int       BLgetNumLines(Blockobj *bl);
 
-void      BLsetFile(Blockobj *bl, char *filename);
+void      BLsetFile(Blockobj *bl, const char *filename);
 void      BLsetGref(Blockobj *bl, GopherObj *);
 void      BLsetText(Blockobj *bl, StrArray *sta);
 char *    BLgetLine(Blockobj *bl, int lineno);
 void      BLtoNet(Blockobj *bl, int fd, boolean showheader);
-int       BLfromNet(Blockobj *bl, int fd, char *blockname);
-int       BLAsearch(BlockArray *bla, char *bname);
-void      BLaddText(Blockobj *bl, char *text);
+int       BLfromNet(Blockobj *bl, int fd, const char *blockname);
+int       BLAsearch(BlockArray *bla, const char *bname);
+void      BLaddText(Blockobj *bl, const char *text);
 
 /*************************************************************
  ** Define a dynamic block array
@@ -137,7 +141,8 @@ void      BLaddText(Blockobj *bl, char *text);
 
 #include "DAarray.h"
 
-#define BLAnew(a)       (DAnew((a),(void * (*)(void *)) BLnew, (void (*)(void *)) BLinit, (void (*)(void *)) BLdestroy, (void (*)(void *, void *)) BLcpy))
+#define BLAnew(a)       \
+     (DAnew((a), BLnewDA, BLinitDA, BLdestroyDA, BLcpyDA))
 #define BLAinit(a)       (DAinit((a)))
 #define BLAgetTop(a)     (DAgetTop(a))
 #define BLAgetEntry(a,b) (Blockobj*)(DAgetEntry(a,b))

@@ -89,8 +89,6 @@
 #include "Malloc.h"
 #include "Debug.h"
 
-char *process_tag();
-
 /*
  * Enable use of an external HTML browser until the
  * builtin HTML pager is functional (if ever 8-).
@@ -101,12 +99,15 @@ char *process_tag();
 void
 do_html(GopherObj *ZeGopher)
 {
-     char command[256], HTMLcmd[128];
-     char *Dialogmess[7];
+     char HTMLcmd[RCCOMMANDSIZE];
+     char *url, *cp;
+     char *args[2];
+     const char *Dialogmess[7];
 
-     if (!RCdisplayCommand(GlobalRC, "text/html", "", HTMLcmd) ||
+     if (!RCdisplayCommand(GlobalRC, "text/html", "", HTMLcmd,
+			   sizeof(HTMLcmd)) ||
          !strncasecmp(HTMLcmd, "- none -", 8) ||
-	 HTMLcmd == NULL || HTMLcmd[0] == '\0') {
+	 HTMLcmd[0] == '\0') {
 	  CursesErrorMsg(Gtxt("Sorry, this client does not support HTML",47));
           return;
      }
@@ -114,7 +115,13 @@ do_html(GopherObj *ZeGopher)
           if (HTMLcmd[strlen(HTMLcmd)-1] == ' ')
                HTMLcmd[strlen(HTMLcmd)-1] = '\0';
 
-     sprintf(command, "%s \"%s\"",HTMLcmd, GSgetURLhtml(ZeGopher,""));
+     /* The URL may come from the server, and the browser would take one that
+	starts with a "-" as an option. */
+     url = GSgetURLhtml(ZeGopher,"");
+     if (url == NULL || *url == '\0' || *url == '-') {
+	  CursesErrorMsg("The URL is not valid");
+	  return;
+     }
 
      clear();
 #ifdef VMS
@@ -131,8 +138,29 @@ do_html(GopherObj *ZeGopher)
      if (CURDialog(CursesScreen, GSgetTitle(ZeGopher), Dialogmess) <0)
 	  return;
       
+     /* The URL is one argument.  Escape any quotes in it, since the command
+	could be a script that isn't careful with them.  VMS needs quotes
+	around the URL. */
+     args[0] = cp = STRalloc(NULL, 3 * strlen(url) + sizeof("\"\""));
+     args[1] = NULL;
+#ifdef VMS
+     *cp++ = '"';
+#endif
+     for (; *url != '\0'; url++) {
+	  if (*url == '"') {
+	       memcpy(cp, "%22", 3);
+	       cp += 3;
+	  } else
+	       *cp++ = *url;
+     }
+#ifdef VMS
+     *cp++ = '"';
+#endif
+     *cp = '\0';
+
      CURexit(CursesScreen);
-     FIOsystem(command);
+     FIOsystemargs(HTMLcmd, NULL, args);
      CURenter(CursesScreen);
+     free(args[0]);
 
 }

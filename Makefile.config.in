@@ -177,15 +177,18 @@ RANLIB = @RANLIB@
 #-------------------------------------------------
 # Where shall we install stuff?
 #
-PREFIX          = $(DESTDIR)@prefix@
-prefix		= $(DESTDIR)@prefix@
-SYSCONFDIR	= $(DESTDIR)@sysconfdir@
+# Don't add $(DESTDIR) here, since CLIENTLIB gets compiled into the client.
+# The install rules take care of it.
+PREFIX          = @prefix@
+prefix		= @prefix@
+SYSCONFDIR	= @sysconfdir@
 CLIENTDIR	= $(PREFIX)/bin
 CLIENTLIB       = $(SYSCONFDIR)
 SERVERDIR	= $(PREFIX)/sbin
 
 # On SCO manuals are in /usr/man but its easiest to do a 
 # symbolic link from /usr/local/man to /usr/man for this and other packages
+datarootdir	= @datarootdir@
 MAN1DIR		= @mandir@/man1
 MAN5DIR         = @mandir@/man5
 MAN8DIR		= @mandir@/man8
@@ -286,6 +289,12 @@ INTLOPTS = @GINTERNATIONAL@
 #=================================================================
 # Stuff that follows shouldn't be changed
 #
+
+# The option for a directory with gopher headers.  If the file system ignores
+# case, as on macOS, -I would make String.h, Stdlib.h, and Locale.h in
+# object/ hide the system headers, so configure picks -iquote instead, which
+# works with GCC and clang.
+INCFLAG		= @INCFLAG@
 
 OBJINCLUDES 	= -I@top_srcdir@/object
 OTHERINCLUDES	= -I@top_srcdir@

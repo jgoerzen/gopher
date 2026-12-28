@@ -1,28 +1,30 @@
+$ codeset=ISO-8859-1
+$set 1
 
 $quote "
 
 
-$
+$ 
 $ Welcome message...
-$
+$ 
 
 1 "Welcome to the wonderful world of Gopher!\n\n"
 2 "Gopher has limitations on its use and comes without\n"
 3 "a warranty.  Please refer to the file 'Copyright' included\n"
 4 "in the distribution.\n\n"
 
-5 "Copyright 1991-2000 by the Regents of the University of Minnesota\nCopyright (C) 2000-2002 John Goerzen and the gopher developers\n\n"
+5 "Copyright 1991-2000 by the Regents of the University of Minnesota\nCopyright (C) 2000-2026 John Goerzen and the gopher developers\n\n"
 6 "Internet Gopher Information Client %s.%s patch%d (%s)\n"
 7 "Press RETURN to continue\n"
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "Can't write gopher configuration file!!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 9 "Usage: %s [-sSbDr] [-T type] [-p path] [-t title] [hostname port]+\n"
 10 "     -s      secure mode, users without own account\n"
@@ -34,9 +36,9 @@ $
 16 "     -r      Remote user\n"
 17 "     -D      Debug mode\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "Pager Help"
 19 "u, ^G, left : Return to menu"
@@ -63,9 +65,9 @@ $
 32 "Configure Printing Applications"
 33 "Define New Content-Type"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "Warning!!!!!, you are about to leave the Internet"
 35 "Gopher program and connect to another host. If"
 36 "you get stuck press the control key and the"
@@ -74,22 +76,22 @@ $
 39 "Connecting to %.40s, port %d using %s."
 40 "Connecting to %.40s using %s."
 41 "Use the account name \"%.40s\" to log in"
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "Warning!!!!!, you are about to leave the Internet Gopher"
 43 "Client and connect to an HTML Browser.  Use the Browser"
 44 "Help if you are not familiar with its commands."
 45 "Upon quitting from the Browser, you will be returned to"
 46 "the Internet Gopher Client."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "Sorry, this client does not support HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "Can't find an administrator for this item, sorry!"
 
 $ 
@@ -247,9 +249,9 @@ $
 198 "[Help: ^-]  [Cancel: ^G]"
 199 "[Cycle Values: Space]  [List Values: l]"
 200 "Select an item"
-$
+$ 
 $ Choose menu..
-$
+$ 
 201 "Form Help"
 202 "^G        : Cancel"
 203 "Down, ^N  : Move to next choice"
@@ -275,32 +277,32 @@ $
 $ Default language/region gopher+ view to choose
 
 222 "En_US"
-$
+$ 
 $  Multilingual HELP files are now possible
 $                      If CONF.H defines GOPHERHELP_SECURE, make sure you
 $                      have a separate file for secure users' help that
 $                      doesn't document features they're not allowed to use.
 $  For VMS:
-$
+$ 
 223 "GopherP_Dir:gopher.hlp"
 224 "GopherP_Dir:gopher.hlp_secure"
-$
+$ 
 $  For Unix:
-$
+$ 
 225 "/usr/local/lib/gopher.hlp"
 226 "/usr/local/lib/gopher.hlp_secure"
-$
+$ 
 $ Gripe Enhancements
-$
+$ 
 227 "Sorry, can't submit gripes in secure mode"
 228 "Cannot send mail to null address..."
 229 "Regarding the following Gopher item:\n"
 230 "To"
 231 "<Last Line>"
 
-$
+$ 
 $ A message that asks the User if they speak this language..
-$
+$ 
 232 "Do you speak English?"
 
 233 " Downloading %d bytes"
@@ -308,9 +310,16 @@ $
 235 "    2400bps: %d minutes\n"
 236 "   14400bps: %d minutes\n\n"
 
-$
+$ 
 $ Add to post-pager option list in SecureMode and NoShellMode
-$
+$ 
 237 ", %sD%s to download:"
 238 ", <D> to download:"
+
+$ 
+$ Messages that shared a number with another message
+$ 
+240 "Cannot send, no subject..."
+241 "Cannot send, message too small..."
+242 "Upload complete. %d total bytes, %d bytes/sec\n"
 

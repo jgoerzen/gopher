@@ -334,6 +334,7 @@
 
 #include "gopher.h"
 #include "Stdlib.h"
+#include <errno.h>
 #include "util.h"
 #ifndef VMS
 #include <pwd.h>
@@ -341,10 +342,11 @@
 #include <descrip.h>
 #endif
 #ifdef mips
-char *getenv();
+char *getenv(const char *);
 #endif
 #include "Debug.h"
 #include "fileio.h"
+#include "Stat.h"
 #include "Malloc.h"
 #include "Locale.h"
 #include "String.h"
@@ -354,7 +356,15 @@ char *getenv();
 #include <term.h>
 #endif
 
-void GSprompter(GopherObj *gs, char *view, char *command);
+/* Ring the terminal's bell and write a newline to stdout */
+static void
+Ring_bell(void)
+{
+     char *bellstr = CURgetBell(CursesScreen);
+
+     puts(bellstr == NULL ? "\007" : bellstr);
+     fflush(stdout);
+}
 
 int 
 outchar(int c)
@@ -376,10 +386,10 @@ int
 twirl(void)
 {
      static int twirlnum = 0;
-     static char *twirls = "-/|\\";
+     static const char twirls[] = "-/|\\";
 
      addch('\b');
-     addch(*(twirls + (twirlnum++ % 4 )));
+     addch((unsigned char) twirls[twirlnum++ % 4]);
      refresh();
 
      return(0);
@@ -395,23 +405,31 @@ void
 GSmail(GopherObj *gs)
 {
      char        *Filename = GSgetLocalFile(gs);
-     char        *Realname = GSgetTitle(gs);
+     const char  *Realname = GSgetTitle(gs);
 
      static char *SaveName = NULL;
-     char         command[512];
+     char        *cp;
+     char        *command;
+     size_t       size;
      FileIO      *infile, *mailit;
      char         buf[512];
+     char         subject[71];
 
 #ifdef VMS
      char         MailAddress[512];
+     boolean      fits;
 #endif
 
-     
-     if (SaveName==NULL) {
-	  if ((SaveName = (char *) malloc(sizeof(char)*256)) == NULL)
-	       perror("Out of memory!");
-	  *SaveName = '\0';
+     if (Realname == NULL)
+	  Realname = Gtxt("Gopher File",91);
+
+     /* Offer the last address */
+     if ((cp = CURinputline(SaveName)) == NULL) {
+	  CursesErrorMsg("Out of memory");
+	  return;
      }
+     free(SaveName);
+     SaveName = cp;
 
      if (CURGetOneOption(CursesScreen, Realname, 
 			 Gtxt("Mail current document to:",105),
@@ -433,8 +451,7 @@ GSmail(GopherObj *gs)
 	  if ( strspn(SaveName, ACHARS) != strlen(SaveName)||
 	      *SaveName == '-') {
 	       Debugmsg("mail_file - beep - bad char")
-	       puts(CURgetBell(CursesScreen));
-	       fflush(stdout);
+	       Ring_bell();
 	       Draw_Status(Gtxt("Address syntax rejected...",65));
 	       refresh();
 	       return;
@@ -444,6 +461,10 @@ GSmail(GopherObj *gs)
 	  Realname = Gtxt("Gopher File",91);
      
 
+     /* A newline in the title would start another header line */
+     (void) BUFcopy(subject, sizeof(subject), Realname);
+     subject[strcspn(subject, "\r\n")] = '\0';
+
      Draw_Status(Gtxt("Mailing File...",106));
      refresh();
      
@@ -451,34 +472,48 @@ GSmail(GopherObj *gs)
      /* encase any address with '@' in double-quotes and add transport */
      /* if the user hasn't done it (based on code from Earl Fogel)     */
      if ((strchr(SaveName, '@') != NULL) && (strchr(SaveName, '\"') == NULL))
-	   sprintf(MailAddress, MAIL_ADRS, SaveName);
+	   fits = BUFprintf(MailAddress, sizeof(MailAddress), MAIL_ADRS,
+			    SaveName);
      else
-	   strcpy(MailAddress, SaveName);
+	   fits = BUFcopy(MailAddress, sizeof(MailAddress), SaveName);
 
-     sprintf(command, "%s/subject=\"%.70s\" %s %s",
-           MAIL_COMMAND, Realname, Filename, MailAddress);
+     if (!fits) {
+	  CursesErrorMsg("The address is too long");
+	  return;
+     }
+
+     size = strlen(Filename) + strlen(MailAddress) + 256;
+     if ((command = (char *) malloc(size)) == NULL) {
+	  CursesErrorMsg("Out of memory");
+	  return;
+     }
+     snprintf(command, size, "%s/subject=\"%s\" %s %s",
+           MAIL_COMMAND, subject, Filename, MailAddress);
 
      CURexit(CursesScreen);
      printf(Gtxt("Mailing file to %s...",107), MailAddress);
      FIOsystem(command);
+     free(command);
      CURenter(CursesScreen);
 #else
-     sprintf(command, "%s %s", 
-	     MAIL_COMMAND, SaveName);
-     
+     size = sizeof(MAIL_COMMAND) + strlen(SaveName) + 1;
+     if ((command = (char *) malloc(size)) == NULL) {
+	  CursesErrorMsg("Out of memory");
+	  return;
+     }
+     snprintf(command, size, "%s %s", MAIL_COMMAND, SaveName);
+
      infile = FIOopenUFS(Filename, O_RDONLY, 0);
      mailit = FIOopenCmdline(command, "w");
+     free(command);
      
      if (mailit == NULL || infile == NULL) {
 	  CursesErrorMsg(Gtxt("System problem, unable to mail",173));
 	  return;
      }
 
-     if (strlen(Realname) > 70)
-	  Realname[70]  = '\0';
-
      FIOwritestring(mailit, "Subject: ");
-     FIOwritestring(mailit, Realname);
+     FIOwritestring(mailit, subject);
      FIOwritestring(mailit, "\n\n");
 
      while (FIOreadline(infile, buf, sizeof(buf))) {
@@ -486,7 +521,9 @@ GSmail(GopherObj *gs)
 	  FIOwritestring(mailit, buf);
      }
 
-     FIOclose(mailit);
+     /* The result is negative if there's no exit status */
+     if (FIOclose(mailit) > 0)
+	  CursesErrorMsg(Gtxt("Cannot send mail...",53));
      FIOclose(infile);
 
 #endif
@@ -502,13 +539,33 @@ GSmail(GopherObj *gs)
 #define DEFAULT_LANG    "En_US"     /* English (US) */
 #endif
 
+/*
+ * Free the first count strings in views and choices, and both arrays.  The
+ * strings can be NULL.
+ */
+static void
+Choose_free(char **views, char **choices, int count)
+{
+     int i;
 
-char *
+     for (i = 0; i < count; i++) {
+	  if (views != NULL)
+	       free(views[i]);
+	  if (choices != NULL)
+	       free(choices[i]);
+     }
+     free(views);
+     free(choices);
+}
+
+
+const char *
 Choose_View(GopherObj *gs)
 {
      int viewno;
-     static char viewnlang[64];
-     char *view;
+     /* VIfromLine() only takes lines of less than 200 bytes */
+     static char viewnlang[256];
+     const char *view;
 
      if (GSisGplus(gs)) {
 
@@ -517,22 +574,40 @@ Choose_View(GopherObj *gs)
 	  if (GSgetNumViews(gs) >1) {
 	       int choice, default_choice = -1;
 	       int langChoice = -1, viewChoice = -1;
-	       char *default_lang =  Gtxt(DEFAULT_LANG, 222);
-	       char **views = (char **) malloc((1 + GSgetNumViews(gs)) * sizeof(char *));
-	       char **choices = (char **) malloc((1 + GSgetNumViews(gs)) * sizeof(char *));
+	       int numviews = GSgetNumViews(gs);
+	       const char *default_lang = Gtxt(DEFAULT_LANG, 222);
+	       /* calloc() so that each list ends with NULL */
+	       char **views = (char **) calloc((size_t) numviews + 1,
+					       sizeof(char *));
+	       char **choices = (char **) calloc((size_t) numviews + 1,
+						 sizeof(char *));
 
-	       if ( (views == NULL) || (choices == NULL) )
+	       if ( (views == NULL) || (choices == NULL) ) {
+		    Choose_free(views, choices, 0);
+		    CursesErrorMsg("Out of memory");
 		    return NULL;
+	       }
 
-	       for (viewno=0; viewno <GSgetNumViews(gs); viewno++) {
+	       for (viewno=0; viewno < numviews; viewno++) {
 		    VIewobj	 *thisView = GSgetView(gs, viewno);
 
-		    views[viewno] = strdup(VIgetViewnLang(thisView, viewnlang));
-		    choices[viewno] = strdup(VIgetPrettyView(thisView,viewnlang));
+		    views[viewno] = strdup(VIgetViewnLang(thisView, viewnlang,
+							  sizeof(viewnlang)));
+		    choices[viewno] = strdup(VIgetPrettyView(thisView, viewnlang,
+							     sizeof(viewnlang)));
+		    if (views[viewno] == NULL || choices[viewno] == NULL) {
+			 Choose_free(views, choices, viewno + 1);
+			 CursesErrorMsg("Out of memory");
+			 return NULL;
+		    }
 
 		    if (default_choice < 0) {
-			 int langMatch = !(strcasecmp(VIgetLang(thisView), default_lang));
-			 int viewMatch = !(strcasecmp(VIgetType(thisView), "text/plain"));
+			 char *lang = VIgetLang(thisView);
+			 int langMatch = lang != NULL &&
+			      strcasecmp(lang, default_lang) == 0;
+			 char *type = VIgetType(thisView);
+			 int viewMatch = type != NULL &&
+			      strcasecmp(type, "text/plain") == 0;
 
 			 if (langMatch && viewMatch)
 			      default_choice = viewno;
@@ -554,28 +629,24 @@ Choose_View(GopherObj *gs)
 			 default_choice = 0;
 	       }
 
-	       choices[viewno] = NULL;
-	       choice = CURChoice(CursesScreen, GSgetTitle(gs), choices,
-				  Gtxt("Choose a document type",73), 
+	       choice = CURChoice(CursesScreen, GSgetTitle(gs),
+				  (const char *const *) choices,
+				  Gtxt("Choose a document type",73),
 				  default_choice);
 	       Debug("Choice was %d\n", choice);
-	       if (choice == -1)
+	       if (choice < 0 || choice >= numviews) {
+		    Choose_free(views, choices, numviews);
 		    return(NULL);
-
-	       sprintf(viewnlang, "%s", views[choice]);
-
-	       for (viewno = 0; viewno <GSgetNumViews(gs); viewno++)  {
-		    free(views[viewno]);
-
-		    free(choices[viewno]);
-
 	       }
-	       free(views);
-	       free(choices);
+
+	       /* This fits, since views[choice] is shorter than viewnlang */
+	       (void) BUFcopy(viewnlang, sizeof(viewnlang), views[choice]);
+	       Choose_free(views, choices, numviews);
 	       return(viewnlang);
 	  }
 	  else if (GSgetNumViews(gs) == 1)
-	       return(VIgetViewnLang(GSgetView(gs, 0), viewnlang));
+	       return(VIgetViewnLang(GSgetView(gs, 0), viewnlang,
+				     sizeof(viewnlang)));
 	  else
 	       return(NULL);
      }
@@ -633,11 +704,10 @@ REQitemnew(void)
 {
      Requestitem *temp;
 
-     temp = (Requestitem*) (malloc(sizeof(Requestitem)));
-     if (temp == NULL)
-	  return(NULL);
+     temp = (Requestitem*) STRalloc(NULL, sizeof(Requestitem));
 
-     temp->stowage = (char *) malloc(sizeof(char) * COLS);
+     if ((temp->stowage = CURinputline("")) == NULL)
+	  temp->stowage = STRalloc(NULL, (size_t) COLS + 2);
      temp->stowage[0] = '\0';
      temp->choices = NULL;
      temp->prompt = NULL;
@@ -653,16 +723,53 @@ REQitemdestroy(Requestitem *req)
      if (req->stowage != (char*) NULL)
 	  free(req->stowage);
      
-     if (req->prompt != (char*) NULL) 
-	  free(req->prompt);
-     
-     if (req->choices != (char**) NULL) {
-	  for (j=0; req->choices[j] != (char*) NULL; j++)
-	       free(req->choices[j]);
-	  free(req->choices);
+     if (req->prompt != NULL)
+	  free((char *) req->prompt);
+
+     if (req->choices != NULL) {
+	  for (j=0; req->choices[j] != NULL; j++)
+	       free((char *) req->choices[j]);
+	  free((void *) req->choices);
      }
      free(req);
 
+}
+
+/*
+ * Make a list of choices from text, where they're separated by tabs.  There's
+ * always at least one.  The caller frees the list and the choices.
+ */
+
+static char **
+AskChoices(const char *text)
+{
+     char **choices;
+     const char *cp;
+     size_t len;
+     int  num = 1;
+
+     if (text == NULL)
+	  text = "";
+
+     for (cp = text; *cp != '\0'; cp++)
+	  if (*cp == '\t')
+	       num++;
+
+     choices = (char **) STRalloc(NULL, ((size_t) num + 1) * sizeof(char *));
+
+     /* Copy each piece of text between tabs */
+     for (num = 0; ; num++) {
+	  len = strcspn(text, "\t");
+	  choices[num] = (char *) STRalloc(NULL, len + 1);
+	  memcpy(choices[num], text, len);
+	  choices[num][len] = '\0';
+	  if (text[len] == '\0')
+	       break;
+	  text += len + 1;
+     }
+     choices[num + 1] = NULL;
+
+     return(choices);
 }
 
 /*
@@ -677,8 +784,9 @@ AskBlock(GopherObj *gs)
      Requestitem **items;
      char **asktypes;
      char **responses = NULL;
-     char askline[1024];
+     String *askline;
      char *defaultval;
+     char *prompt, **choices;
      int i;
 
      GSgetginfo(gs, TRUE);
@@ -695,33 +803,43 @@ AskBlock(GopherObj *gs)
      }
 
      /** Can't guess how many askl things we'll have.. **/
-     items = (Requestitem **) malloc(sizeof(Requestitem*)* 
-				     (BLgetNumLines(bl) + (AskLs * 10) + 1));
+     items = (Requestitem **) STRalloc(NULL, sizeof(Requestitem*) *
+				       ((size_t) BLgetNumLines(bl) +
+					(size_t) AskLs * 10 + 1));
 
-     asktypes = (char **) malloc(sizeof(char*) * 
-				 (BLgetNumLines(bl) + (AskLs * 10) + 1));
+     asktypes = (char **) STRalloc(NULL, sizeof(char*) *
+				   ((size_t) BLgetNumLines(bl) +
+				    (size_t) AskLs * 10 + 1));
+     askline = STRnew();
 
      reqnum = 0;
 
      for (Asknum=0; Asknum <BLgetNumLines(bl); Asknum++, reqnum++) {
-	  char *askprompt, *cp;
+	  char *askprompt, *asktype, *cp, *line;
 
-	  strncpy(askline, BLgetLine(bl, Asknum), sizeof(askline));
-	  askline[sizeof(askline)-1] = '\0';
+	  STRset(askline, BLgetLine(bl, Asknum));
 	  items[reqnum] = REQitemnew();
 
+	  line = STRget(askline);
+
 	  /*** find the type of question ***/
-	  askprompt = strchr(askline, ':');
+	  askprompt = (line == NULL) ? NULL : strchr(line, ':');
 	  if (askprompt == NULL) {
 	       /* Empty line crashes CURRequester unless we do this*/
-	       items[reqnum]->prompt = strdup("");
+	       items[reqnum]->prompt = STRdupl("");
 	       items[reqnum]->thing = CUR_LABEL;
-	       asktypes[reqnum] = strdup("Note:");
+	       asktypes[reqnum] = STRdupl("Note:");
 	       continue;
 	  }
-	  *(askprompt+1) = '\0';
-	  askprompt+=2;
-	  
+	  askprompt++;
+	  asktype = STRdupl(line);
+	  asktype[askprompt - line] = '\0';
+	  asktypes[reqnum] = asktype;
+
+	  /* Skip the space after the colon */
+	  if (*askprompt == ' ')
+	       askprompt++;
+
 	  /*** Zap the tabs, and load it up.. ***/
 	  cp = strchr(askprompt, '\t');
 	  if (cp != NULL) {
@@ -730,54 +848,41 @@ AskBlock(GopherObj *gs)
 	  } else
 	       defaultval = NULL;
 
-	  asktypes[reqnum] = strdup(askline);
-	  items[reqnum]->prompt = strdup(askprompt);
-	  
-	  if (strncasecmp(askline, "Note:", 5) == 0)
+	  prompt = STRdupl(askprompt);
+	  items[reqnum]->prompt = prompt;
+
+	  if (strncasecmp(asktype, "Note:", 5) == 0)
 	       items[reqnum]->thing = CUR_LABEL;
-	  else if (strncasecmp(askline, "Choose:", 7) == 0) {
-	       int cnum = 0;
-
+	  else if (strncasecmp(asktype, "Choose:", 7) == 0) {
 	       items[reqnum]->thing = CUR_CHOICE;
 	       items[reqnum]->chooseitem = 0;
-	       
-	       /*** CURChoice() has a limit of 99 choices ***/
-	       items[reqnum]->choices = (char**) malloc(sizeof(char*)*100);
-
-	       /*** add list of choices to struct **/
-	       while ((cp = strchr(defaultval, '\t')) != NULL) {
-		    *cp = '\0';
-		    items[reqnum]->choices[cnum++] = strdup(defaultval);
-		    defaultval = cp+1;
-	       }
-	       if (defaultval != NULL)
-		    items[reqnum]->choices[cnum++] = strdup(defaultval);
-
-	       items[reqnum]->choices[cnum] = NULL;
-
+	       items[reqnum]->choices = (const char *const *)
+		    AskChoices(defaultval);
+	       defaultval = NULL;
 	  }
-	  else if (strncasecmp(askline, "Select:", 7) == 0) {
+	  else if (strncasecmp(asktype, "Select:", 7) == 0) {
 	       items[reqnum]->thing = CUR_CHOICE;
 	       items[reqnum]->chooseitem = 0;
-	       items[reqnum]->choices = (char**) malloc(sizeof(char*)*3);
+	       choices = (char **) STRalloc(NULL, sizeof(char *) * 3);
 
-	       cp = strrchr(items[reqnum]->prompt, ':');
+	       cp = strrchr(prompt, ':');
 	       if (cp != NULL) {
 		    *cp = '\0';
 		    cp++;
 		    if (*cp == '1')
 			 items[reqnum]->chooseitem = 1;
 	       }
-	       
-	       items[reqnum]->choices[0] = strdup(Gtxt("No",111));
-	       items[reqnum]->choices[1] = strdup(Gtxt("Yes",180));
-	       items[reqnum]->choices[2] = NULL;
+
+	       choices[0] = STRdupl(Gtxt("No",111));
+	       choices[1] = STRdupl(Gtxt("Yes",180));
+	       choices[2] = NULL;
+	       items[reqnum]->choices = (const char *const *) choices;
 	  }
-	  else if (strncasecmp(askline, "AskP:", 5)==0)
+	  else if (strncasecmp(asktype, "AskP:", 5)==0)
 	       items[reqnum]->thing = CUR_PASSWD;
-	  else if (strncasecmp(askline, "Choosef:", 8) == 0)
+	  else if (strncasecmp(asktype, "Choosef:", 8) == 0)
 	       items[reqnum]->thing = CUR_FNAME;
-	  else if (strncasecmp(askline, "AskL:", 5)==0){
+	  else if (strncasecmp(asktype, "AskL:", 5)==0){
 	       int x;
 
 	       items[reqnum]->thing = CUR_LABEL;
@@ -787,7 +892,7 @@ AskBlock(GopherObj *gs)
 	       for (x=0; x < 10; x++) {
 		    reqnum++;
 		    items[reqnum] = REQitemnew();
-		    items[reqnum]->prompt = strdup("");
+		    items[reqnum]->prompt = STRdupl("");
 		    items[reqnum]->thing = CUR_ASKL;
 		    asktypes[reqnum] = NULL;
 	       }
@@ -796,16 +901,18 @@ AskBlock(GopherObj *gs)
 	  else
 	       items[reqnum]->thing = CUR_PROMPT;
 
-	  if (defaultval != NULL)
-	       strncat(items[reqnum]->stowage, defaultval, COLS-1);
+	  /* The user can see and change the default answer. */
+	  (void) BUFcopy(items[reqnum]->stowage, (size_t) COLS, defaultval);
      }
+     STRdestroy(askline);
      
      items[reqnum] = NULL;
      
      if (!CURrequester(CursesScreen, GSgetTitle(gs), items)) {
 	  int respnum = 0;
 
-	  responses = (char**) malloc(sizeof(char*)*(10+reqnum));
+	  responses = (char**) STRalloc(NULL, sizeof(char*) *
+					((size_t) reqnum + 10));
 
 	  for (i=0; i <reqnum; i++) {
 	       if (asktypes[i] && strcasecmp(asktypes[i], "AskL:")==0) {
@@ -814,38 +921,39 @@ AskBlock(GopherObj *gs)
 
 		    /** Okay, figure out how many lines were typed **/
 		    for (alnum=9; alnum >= 0; alnum--) {
-			 if (*(items[alnum+i]->stowage) != '\0')
+			 if (*(items[i+1+alnum]->stowage) != '\0')
 			      break;
 		    }
 		    alnum++;
-		    sprintf(numlinestr, "%d", alnum);
+		    (void) BUFprintf(numlinestr, sizeof(numlinestr), "%d",
+				     alnum);
 
-		    responses[respnum++] = strdup(numlinestr);
+		    responses[respnum++] = STRdupl(numlinestr);
 
 		    extra = 10 - alnum;
 		    while (alnum) {
-			 responses[respnum++] = strdup(items[++i]->stowage);
+			 responses[respnum++] = STRdupl(items[++i]->stowage);
 			 alnum--;
 		    }
 		    i += extra;
 
 	       } else if (asktypes[i] && strcasecmp(asktypes[i], "Select:")==0) {
 		    if (items[i]->chooseitem == 0)
-			 responses[respnum++] = strdup("0");
+			 responses[respnum++] = STRdupl("0");
 		    else
-			 responses[respnum++] = strdup("1");
+			 responses[respnum++] = STRdupl("1");
 
 	       } else if (items[i]->thing == CUR_CHOICE) {
-		    responses[respnum++] = strdup(items[i]->choices[items[i]->chooseitem]);
+		    responses[respnum++] = STRdupl(items[i]->choices[items[i]->chooseitem]);
 	       }
 	       else if (items[i]->thing == CUR_PROMPT ||
 			  items[i]->thing == CUR_PASSWD)
-		    responses[respnum++] = strdup(items[i]->stowage);
+		    responses[respnum++] = STRdupl(items[i]->stowage);
 	  }
 	  responses[respnum++] = NULL;
      }
      /*** Free memory ***/
-     for (i=0; i<Asknum; i++) {
+     for (i=0; i<reqnum; i++) {
 
 	  REQitemdestroy(items[i]);
 	  items[i] = NULL;
@@ -872,7 +980,8 @@ Gplus_Error(int sockfd)
      int i;
      
      Debug("Gplus_Error on %d...", sockfd);
-     for (i=0; i < GERRMSGSIZE;i++) {
+     /* Leave room for the NULL at the end */
+     for (i=0; i < GERRMSGSIZE - 1;i++) {
 	  char *cp;
 
 	  if (readline(sockfd, inputline, sizeof(inputline)) <=0)
@@ -885,12 +994,13 @@ Gplus_Error(int sockfd)
 	  while ((cp = strchr(cp, '\t')) != NULL)
 	       *cp = ' ';
 
-	  errmsg[i] = strdup(inputline);
+	  errmsg[i] = STRdupl(inputline);
      }
      
      errmsg[i] = NULL;
      
-     CURDialog(CursesScreen, Gtxt("Gopher Transmission Error",95), errmsg);
+     CURDialog(CursesScreen, Gtxt("Gopher Transmission Error",95),
+	       (const char *const *) errmsg);
      for (i=0; ; i++) {
 	  if (errmsg[i] == NULL)
 	       break;
@@ -903,65 +1013,84 @@ Gplus_Error(int sockfd)
 
 
 /*
- * This fcn transfers a file from a gopher server into f.
- *
+ * Return the text of a CSO line after the first skip bytes, or an empty
+ * string if the line is shorter than that.
  */
 
-boolean
-GStoFile(GopherObj *gs, FILE *f, char *view, int (*twirlfn) (/* ??? */))
+static char *
+CSOtext(char *line, size_t skip)
 {
-     int numread, sockfd;
-     char buf[1024], newbuf[1024];
-     int bytemethod;
-     int line = 0, i;
+     size_t len = strlen(line);
 
-     /*** Check for gopher+ and multiple views ***/
+     return(line + (skip < len ? skip : len));
+}
 
-     Debug("GStoFile, view %s",view);
+/*
+ * Connect to the server of gs, ask for the item with the given view, and read
+ * the Gopher+ header.  Returns the socket, or -1 after showing an error
+ * message.
+ */
+
+int
+GSopenfile(GopherObj *gs, const char *view)
+{
+     int sockfd;
+
      if ((sockfd = GSconnect(gs)) <0) {
 	  check_sock(sockfd, GSgetHost(gs), GSgetPort(gs));
-	  return(FALSE);
+	  return(-1);
      }
 
      /** Send out the request **/
      GStransmit(gs, sockfd, NULL, "+", view);
-     bytemethod = GSrecvHeader(gs, sockfd);
 
-     if (bytemethod == 0) {
+     if (GSrecvHeader(gs, sockfd) == 0) {
 	  Gplus_Error(sockfd);
-	  
-	  return(FALSE);
+	  closenet(sockfd);
+	  return(-1);
      }
-	  
+     return(sockfd);
+}
 
-     Draw_Status(Gtxt("Receiving File...",126));
-     refresh();
-     
+
+/*
+ * Read the item gs from the socket that GSopenfile() returned, write it to f,
+ * and close the socket.  twirlfn is called to show progress, and if it's NULL
+ * we stay off the terminal.
+ *
+ * Returns FALSE if we can't write the data, or if the user interrupts a
+ * binary item.  A command that quits before reading everything also makes us
+ * return FALSE, but without an error message.
+ */
+
+boolean
+GSreceive(GopherObj *gs, int sockfd, FILE *f, const char *view,
+	  int (*twirlfn)(void))
+{
+     int numread;
+     char buf[1024];
+     int line = 0;
+     boolean eol;		/* buf holds the end of a line */
+     boolean bol = TRUE;	/* The next text starts a line */
+     boolean dot = FALSE;	/* The previous line was "." */
+     int error;
+#if defined(VMS) && defined(VMSRecords)
+     int i;
+#endif
 
      if (GSisText(gs, view)) {
 	  char cso_click = '\0';
 
-	  while (readline(sockfd, newbuf, sizeof(newbuf)) > 0 && 
+	  while (!ferror(f) && readtext(sockfd, buf, sizeof(buf), &eol) > 0 &&
 		 !ControlCpressed) {
-	      ZapCRLF(newbuf);
-	       if (line && !(GSgetType(gs) == A_CSO)) {
-  		   /* Print out the line from last time through the loop */
-		   fputs(buf, f);
-		   /* fprintf(f, "%d %s", line, buf); */
-		   /** Don't cut long lines... **/
-		   if (strlen(buf) < sizeof(buf))  
-		       putc('\n', f);
-	       }
 	       line++;
-	       
-	       strcpy(buf, newbuf);
 	       if (GSgetType(gs) == A_CSO) {
 		    if (*buf == '2')
 			 break;
 		    
 		    if ((*buf >= '3') && (*buf <= '9'))  {
 			 fprintf(f, "%s\n", GSgetPath(gs));
-			 fprintf(f, "%s\n", buf+4);
+			 fprintf(f, "%s\n", CSOtext(buf, 4));
 			 break;
 		    }
 		    if (*buf == '-') {
@@ -969,37 +1098,50 @@ GStoFile(GopherObj *gs, FILE *f, char *view, int (*twirlfn) (/* ??? */))
 
 			 if (buf[1] >= '3' && buf[1] <= '9') {
 			      fprintf(f, "%s\n", GSgetPath(gs));
-			      fprintf(f, "%s\n", buf+5);
+			      fprintf(f, "%s\n", CSOtext(buf, 5));
 			 }
 			 else {
-			      char *colonpos = strchr(buf+5,':');
-			      i = '\0';
+			      char *colonpos = strchr(CSOtext(buf, 5), ':');
 			      if (colonpos != NULL && *(colonpos-1) != cso_click) {
 				   fprintf(f, "-------------------------------------------------------\n");
 				   cso_click = *(colonpos-1);
 			      }
-			      fputs((colonpos ? colonpos+1 : buf+6), f);
+			      fputs((colonpos ? colonpos+1 :
+				     CSOtext(buf, 6)), f);
 			      fputc('\n', f);
 			 }
 		    }
 	       } /* CSO */
-	       if ((line % 25) == 0)
+	       else {
+		    /* A "." that isn't on the last line is just text. */
+		    if (dot)
+			 fputs(".\n", f);
+		    dot = (bol && strcmp(buf, ".") == 0);
+		    if (!dot) {
+			 fputs(buf, f);
+			 if (eol)
+			      putc('\n', f);
+			 bol = eol;
+		    }
+	       }
+	       /* Leave errno alone after an error */
+	       if ((line % 25) == 0 && twirlfn != NULL && !ferror(f))
 		    twirlfn();
 	  } /*** readline ***/
+	  if (!bol && !ferror(f))
+	       putc('\n', f);
+	  error = ferror(f) ? errno : 0;
 	  if (ControlCpressed) {
-	       CursesErrorMsg("Interrupted by User");
+	       if (twirlfn != NULL)
+		    CursesErrorMsg("Interrupted by User");
 	       ControlCpressed = FALSE;
 	  }
-	  if (line && !(GSgetType(gs) == A_CSO) && 
-	      !(*buf == '.' && *(buf+1) == '\0')) {
-	      /* Print out the line from last time through the loop */
-	      fputs(buf, f);
-	      /* fprintf(f, "EOF %d: '%s'", line, buf); */
-	      /** Don't cut long lines... **/
-	      if (strlen(buf) < sizeof(buf))  
-		  putc('\n', f);
+	  if (ferror(f)) {
+	       if (twirlfn != NULL && error != EPIPE)
+		    CursesErrorMsg(Gtxt("Problems Writing",123));
+	       closenet(sockfd);
+	       return(FALSE);
 	  }
-	      
      }
      else {
 	       
@@ -1013,16 +1155,19 @@ GStoFile(GopherObj *gs, FILE *f, char *view, int (*twirlfn) (/* ??? */))
 	  while (((numread = readrecvbuf(sockfd, buf, sizeof buf)) > 0) &&
 		 !ControlCpressed)
 	  {
-	       if (fwrite(buf, numread, 1, f) == 0) {
+	       if (fwrite(buf, (size_t) numread, 1, f) == 0) {
 #endif
-		    CursesErrorMsg(Gtxt("Problems Writing",123));
+		    if (twirlfn != NULL && errno != EPIPE)
+			 CursesErrorMsg(Gtxt("Problems Writing",123));
 		    closenet(sockfd);
 		    return(FALSE);
 	       }
-	       twirlfn();
+	       if (twirlfn != NULL)
+		    twirlfn();
 	  }
  	  if (ControlCpressed) {
-	       CursesErrorMsg("Interrupted by User");
+	       if (twirlfn != NULL)
+		    CursesErrorMsg("Interrupted by User");
 	       ControlCpressed = FALSE;
 	       closenet(sockfd);
 	       return(FALSE);
@@ -1035,6 +1180,27 @@ GStoFile(GopherObj *gs, FILE *f, char *view, int (*twirlfn) (/* ??? */))
 
      closenet(sockfd);
      return(TRUE);
+}
+
+
+/*
+ * This fcn transfers a file from a gopher server into f.  Returns FALSE after
+ * an error message if that fails.
+ */
+
+boolean
+GStoFile(GopherObj *gs, FILE *f, const char *view, int (*twirlfn)(void))
+{
+     int sockfd;
+
+     Debug("GStoFile, view %s",view);
+     if ((sockfd = GSopenfile(gs, view)) < 0)
+	  return(FALSE);
+
+     Draw_Status(Gtxt("Receiving File...",126));
+     refresh();
+
+     return(GSreceive(gs, sockfd, f, view, twirlfn));
 }
 
 
@@ -1242,6 +1408,309 @@ UNIXfile(char *fname)
 
 
 /*
+ * Ask for the name of a file to save an item or menu in.  The default is made
+ * from the title if usetitle is TRUE, and is empty otherwise.
+ *
+ * Returns FALSE if the user cancels.
+ */
+
+static boolean
+Save_askname(const char *title, const char *prompt, boolean usetitle,
+	     String *name)
+{
+     char    Title[128];
+     char    *answer;
+     size_t  size;
+     int     result;
+
+     snprintf(Title, sizeof(Title), "%s", (title == NULL) ? "" : title);
+
+     /*** CURGetOneOption() takes up to a screen line of text ***/
+     size = max((size_t) COLS, sizeof(Title)) + 1;
+     if ((answer = (char *) malloc(size)) == NULL) {
+	  CursesErrorMsg("Out of memory");
+	  return(FALSE);
+     }
+
+     snprintf(answer, size, "%s", usetitle ? Title : "");
+#ifdef VMS
+     VMSfile(answer);
+#else
+     UNIXfile(answer);
+#endif
+
+     result = CURGetOneOption(CursesScreen, Title, prompt, answer);
+     if (result >= 0)
+	  STRset(name, answer);
+
+     free(answer);
+     return(result >= 0);
+}
+
+
+#ifndef VMS
+/*
+ * Expand "~/" or "~user/" at the start of name to the home directory.  A name
+ * without a slash is left alone.
+ *
+ * Returns FALSE after an error message if there's no such user.
+ */
+
+static boolean
+Save_expandhome(String *name)
+{
+     char          *path = STRget(name);
+     char          *home = NULL;
+     char          *rest, *expanded;
+     size_t        size;
+     struct passwd *pass;
+
+     if (path == NULL || *path != '~' || (rest = strchr(path, '/')) == NULL)
+	  return(TRUE);
+
+     if (rest == path + 1)
+	  home = getenv("HOME");
+
+     if (home == NULL) {
+	  *rest = '\0';
+	  pass  = getpwnam(path + 1);
+	  if (pass == NULL) {
+	       char tmpstr[256];
+
+	       snprintf(tmpstr, sizeof(tmpstr), Gtxt("No such user '%s'",114),
+			path + 1);
+	       CursesErrorMsg(tmpstr);
+	       return(FALSE);
+	  }
+	  *rest = '/';
+	  home = pass->pw_dir;
+     }
+
+     size = strlen(home) + strlen(rest) + 1;
+     if ((expanded = (char *) malloc(size)) == NULL) {
+	  CursesErrorMsg("Out of memory");
+	  return(FALSE);
+     }
+     snprintf(expanded, size, "%s%s", home, rest);
+     STRset(name, expanded);
+     free(expanded);
+     return(TRUE);
+}
+#endif
+
+
+#ifndef VMS
+/*
+ * Leave curses and run the shell command with the file name as its standard
+ * input.  The command can use the terminal.
+ *
+ * Returns FALSE after an error message if we can't run it, in which case
+ * we're back in curses.
+ */
+
+static boolean
+Pipe_file(const char *command, const char *name)
+{
+     FILE   *in, *out;
+     char   buf[1024];
+     size_t len;
+
+     in = fopen(name, "r");
+     if (in == NULL) {
+	  CursesErrorMsg(Gtxt("Can't open old file..",68));
+	  return(FALSE);
+     }
+
+     CURexit(CursesScreen);
+     out = popen(command, "w");
+     if (out == NULL) {
+	  CURenter(CursesScreen);
+	  (void) BUFprintf(buf, 75, Gtxt("Couldn't execute %s", 81), command);
+	  CursesErrorMsg(buf);
+	  fclose(in);
+	  return(FALSE);
+     }
+
+     /* The command might quit before reading everything */
+     while ((len = fread(buf, 1, sizeof(buf), in)) > 0 && !ControlCpressed)
+	  if (fwrite(buf, 1, len, out) != len)
+	       break;
+     fclose(in);
+     pclose(out);
+
+     /* Control-C should interrupt the command, not us */
+     ControlCpressed = FALSE;
+     return(TRUE);
+}
+
+
+/*
+ * Run the shell command with the file name as its standard input, then wait
+ * for RETURN.
+ */
+
+static void
+Save_command(const char *command, const char *name)
+{
+     if (!Pipe_file(command, name))
+	  return;
+
+     CURdiscardInput();
+     fputs(Gtxt("Press <RETURN> to continue",120), stdout);
+     fflush(stdout);
+     getchar();
+     CURenter(CursesScreen);
+}
+#endif
+
+
+/* Did the user type "|" and a command instead of a file name? */
+static boolean
+Save_ispipe(const char *name)
+{
+#ifdef VMS
+     return(FALSE);
+#else
+     return(*name == '|');
+#endif
+}
+
+
+/*
+ * Open the output of a save command.  That's the file saveto, or if piped is
+ * TRUE, a new temporary file whose name is put in *tmpname.  Save_close()
+ * frees *tmpname, which is NULL if there's no temporary file.
+ *
+ * Returns NULL after an error message if the file can't be created.
+ */
+
+static FILE *
+Save_open(const char *saveto, boolean piped, boolean istext, char **tmpname)
+{
+     FILE *f;
+     char tempstr[256];
+
+     *tmpname = NULL;
+#ifndef VMS
+     if (piped) {
+	  f = FIOmktemp("/tmp", tmpname);
+	  if (f == NULL)
+	       CursesErrorMsg("Couldn't make a temporary file");
+	  return(f);
+     }
+#endif
+
+#if defined(VMS) && defined(VMSRecords)
+     if (istext)
+          /*** Save ASCII files as VARIABLE length records for VMS ***/
+	  f = fopen_VAR(saveto, "w+");
+     else
+          /*** Save binary files as FIXED 512 records for VMS ***/
+	  f = fopen_FIX(saveto, "w+");
+#else
+     f = fopen(saveto, "w+");
+#endif
+
+     if (f == NULL) {
+	  (void) BUFprintf(tempstr, sizeof(tempstr),
+			   Gtxt("Couldn't create '%s'",80), saveto);
+	  CursesErrorMsg(tempstr);
+     }
+     return(f);
+}
+
+
+/*
+ * Close f from Save_open().  If ok is FALSE, or after an error message if we
+ * can't write the end of the file, the file is removed.  Otherwise, if there's
+ * a temporary file, run the command saveto on its contents.
+ */
+
+static void
+Save_close(FILE *f, const char *saveto, char *tmpname, boolean ok)
+{
+     boolean regular = TRUE;
+#ifndef VMS
+     struct stat buf;
+
+     /* Never remove something like /dev/null */
+     regular = fstat(fileno(f), &buf) == 0 && S_ISREG(buf.st_mode);
+#endif
+
+     if (fclose(f) != 0 && ok) {
+	  CursesErrorMsg(Gtxt("Problems Writing",123));
+	  ok = FALSE;
+     }
+
+     if (tmpname == NULL) {
+	  if (!ok && regular)
+	       unlink(saveto);
+	  return;
+     }
+
+#ifndef VMS
+     if (ok)
+	  Save_command(saveto, tmpname);
+#endif
+     unlink(tmpname);
+     free(tmpname);
+}
+
+
+/*
+ * Write gs to the file saveto, or to the command saveto if piped is TRUE.
+ */
+
+static void
+Save_to(GopherObj *gs, const char *saveto, boolean piped, const char *view)
+{
+     char    buf[1024];
+     boolean ok = TRUE;
+     FILE    *f;
+     char    *tmpname;
+     char    *localfile = GSgetLocalFile(gs);
+     char    *localview = GSgetLocalView(gs);
+
+     f = Save_open(saveto, piped, GSisText(gs, view), &tmpname);
+     if (f == NULL)
+	  return;
+
+     if (localfile != NULL && localview != NULL &&
+	 strcmp(view, localview) == 0) {
+	  /** We've already retrieved it, copy it over... **/
+	  int oldfd, cc;
+
+	  oldfd = open(localfile, O_RDONLY, 0);
+	  if (oldfd <0) {
+	       CursesErrorMsg(Gtxt("Can't open old file..",68));
+	       Save_close(f, saveto, tmpname, FALSE);
+	       return;
+	  }
+	  
+	  while ( ((cc=(int) read(oldfd, buf, sizeof buf)) > 0) && !ControlCpressed){
+	       if (fwrite(buf, (size_t) cc, 1, f) == 0) {
+		    CursesErrorMsg(Gtxt("Problems Writing",123));
+		    ok = FALSE;
+		    break;
+	       }
+	       twirl();
+	  }
+	  if (ControlCpressed) {
+	       CursesErrorMsg("Save Interrupted by user");
+	       ControlCpressed = FALSE;
+	       /* Keep what we got in a file, but don't run a command */
+	       ok = ok && !piped;
+ 	  }
+	  close(oldfd);
+     } else
+	  /** We don't have the file yet, let's get it... **/
+	  ok = GStoFile(gs, f, view, twirl);
+
+     Save_close(f, saveto, tmpname, ok);
+}
+
+
+/*
  * This procedure prompts the user for a name, checks for pipe characters
  * and ~ characters in the filename and saves the file to disk.
  * 
@@ -1252,14 +1721,11 @@ UNIXfile(char *fname)
  */
 
 void
-Save_file(GopherObj *gs, char *saveto, char *view)
+Save_file(GopherObj *gs, char *saveto, const char *view)
 {
-     char    Title[128], Userfilename[128];
+     String  *name;
      char    *cp;
-     char    buf[1024];
-     boolean Openpipe = FALSE;
-     boolean GS2FileSucceeded = TRUE;
-     FILE    *f;
+     boolean piped;
 
      switch (GSgetType(gs)) {
      case A_CSO:
@@ -1270,7 +1736,8 @@ Save_file(GopherObj *gs, char *saveto, char *view)
      case A_TELNET:
      case A_TN3270:
 	  if (saveto == NULL) {
-	       CursesErrorMsg(Gtxt("Sorry, can't save that item to a file!",154));
+	       CursesErrorMsg(
+		    Gtxt("Sorry, can't save that item to a file!",154));
 	       return;
 	  }
 
@@ -1279,155 +1746,89 @@ Save_file(GopherObj *gs, char *saveto, char *view)
      if (view == NULL)
           view = Choose_View(gs);
 
-     if (view == NULL || view == "")
-	  return;
-
-     /*** Get the Title ***/
-     strcpy(Title, GSgetTitle(gs));
-
-     /*** Construct a nice default filename ***/
-     
-     if (saveto == NULL) {
-  	/* It shouldnt ever come here if Secure, but I've noticed calls 
-     	to this in the code */
-  	if (NoShellMode || SecureMode) {
-		CursesErrorMsg(Gtxt("Sorry, you are not allowed to do this", 64));
-		return;
-  	}
-	  /*** Let them use the Title ***/
-	  strcpy(Userfilename, Title);
-
-#ifdef VMS
-	  VMSfile(Userfilename);
-#else
-	  UNIXfile(Userfilename);
-#endif
-
-	  if (CURGetOneOption(CursesScreen, Title, Gtxt("Save in file:",136),
-	  		      Userfilename)<0)
-	       return;
-
-	  saveto = Userfilename;
-     }
-
-     if (*saveto == '\0')
-	  return;
-
+     /* An empty view gets the default view of a Gopher+ item */
      if (view == NULL)
-	  view = Choose_View(gs);
-
-     if (view == NULL || view == "")
 	  return;
 
+     /* It shouldnt ever come here if Secure, but I've noticed calls
+	to this in the code */
+     if (saveto == NULL && (NoShellMode || SecureMode)) {
+	  CursesErrorMsg(Gtxt("Sorry, you are not allowed to do this", 164));
+	  return;
+     }
+
+     name = STRnew();
+     if (saveto != NULL)
+	  STRset(name, saveto);
+     else if (!Save_askname(GSgetTitle(gs), Gtxt("Save in file:",136),
+			    TRUE, name)) {
+	  STRdestroy(name);
+	  return;
+     }
+
+     if (STRget(name) != NULL && *STRget(name) != '\0'
 #ifndef VMS
-     if (*saveto == '|') {
-	  /** Open a pipe! **/
-	  Openpipe = TRUE;
-	  saveto++;
-     }
-     
-     if (*saveto == '~') {
-	  /*** Save in our home directory ***/
-	  if (*(saveto + 1) == '/' && (cp = getenv("HOME")) != NULL) {
-	       /*** Expand ~ to the home directory ***/
-	       strcpy(buf,cp);
-	       buf[strlen(cp)]='/';
-	       strcpy(buf+strlen(cp) +1, saveto+2);
-	       strcpy(saveto, buf);
-	  } else {
-	  /*** Save in someone else's home directory ***/
-	       struct passwd *pass;
-
-	       cp = strchr(saveto,'/');
-	       *cp = '\0';
-	       pass = getpwnam(saveto+1);
-	       if (pass != NULL) {
-		    /** align in prep for the home dir **/
-		    strcpy(buf,pass->pw_dir);
-		    buf[strlen(pass->pw_dir)]='/';
-		    strcpy(buf+strlen(pass->pw_dir)+1,cp+1);
-		    strcpy(saveto,buf);
-		    
-	       } else {
-		    char tmpstr[256];
-		    sprintf(tmpstr, Gtxt("No such user '%s'",114), saveto+1);
-		    CursesErrorMsg(tmpstr);
-		    return;
-	       }
-	  }
-     }
+	 && Save_expandhome(name)
 #endif
-
-#if defined(VMS) && defined(VMSRecords)
-     if (GSisText(gs, view))
-          /*** Save ASCII files as VARIABLE length records for VMS ***/
-	  f = fopen_VAR(saveto, "w+");
-     else
-          /*** Save binary files as FIXED 512 records for VMS ***/
-	  f = fopen_FIX(saveto, "w+");
-#else
-     if (Openpipe)
-	  f = popen(saveto, "w+");
-     else
-	  f = fopen(saveto, "w+");
-#endif
-
-     if (f == NULL) {
-	  char tempstr[128];
-
-	  sprintf(tempstr, Gtxt("Couldn't create '%s'",80), saveto);
-	  CursesErrorMsg(tempstr);
-	  return;
+	 ) {
+	  cp = STRget(name);
+	  /* Only run a command if the user typed it */
+	  piped = Save_ispipe(cp) && saveto == NULL;
+	  Save_to(gs, piped ? cp + 1 : cp, piped, view);
      }
 
-     if (GSgetLocalFile(gs) != NULL && strcmp(view, GSgetLocalView(gs))==0) {
-	  /** We've already retrieved it, copy it over... **/
-	  int oldfd, cc;
-
-	  oldfd = open(GSgetLocalFile(gs), O_RDONLY, 0);
-	  if (oldfd <0) {
-	       CursesErrorMsg(Gtxt("Can't open old file..",68));
-	       if (Openpipe)
-		    pclose(f);
-	       else
-		    fclose(f);
-	       return;
-	  }
-	  
-	  while ( ((cc=read(oldfd, buf, sizeof buf)) > 0) && !ControlCpressed){
-	       if (fwrite(buf, cc, 1, f) <= 0)
-		    CursesErrorMsg(Gtxt("Problems Writing",123));
-	       twirl();
-	  }
-	  if (ControlCpressed) {
-	       CursesErrorMsg("Save Interrupted by user");
-	       ControlCpressed = FALSE;
- 	  }
- 
-
-	  if (Openpipe)
-	       pclose(f);
-	  else
-	       fclose(f);
-
-	 close(oldfd);
-	 return;
-
-     } else {
-	  /** We don't have the file yet, let's get it... **/
-	  
-	  GS2FileSucceeded = GStoFile(gs, f, view, twirl); /* false if fails */
-
-	  if (Openpipe)
-	       pclose(f);
-	  else
-	       fclose(f);
-
-	  if (!GS2FileSucceeded)
-	       unlink(saveto);
-     }
+     STRdestroy(name);
 }
-	       
+
+
+/*
+ * Write the title of gd and the titles of its items to the file saveto, or to
+ * the command saveto if piped is TRUE.
+ */
+
+static void
+Save_listto(GopherDirObj *gd, const char *saveto, boolean piped)
+{
+     String  *title;
+     char    *cp, *text, *tmpname;
+     int     numitems, j;
+     boolean ok;
+     FILE    *f;
+
+     f = Save_open(saveto, piped, TRUE, &tmpname);
+     if (f == NULL)
+	  return;
+
+     /*** Write the Title, and put the Searchstring, ***/
+     /*** if present, on the next line.              ***/
+     title = STRnew();
+     STRset(title, "  ");
+     if (GDgetTitle(gd) != NULL)
+	  STRcat(title, GDgetTitle(gd));
+     /* title has at least two spaces, so text is never NULL */
+     text = STRget(title);
+     if (Searchstring != NULL) {
+	  cp = strstr(text, Searchstring);
+	  if (cp != NULL && cp != text)
+	       *(cp-1) = '\n';
+     }
+     ok = fprintf(f, "%s\n\n", text) >= 0;
+     STRdestroy(title);
+     twirl();
+
+     /*** Write the Items ***/
+     numitems = GDgetNumitems(gd);
+     for (j = 0; j < numitems && ok; j++) {
+	  cp = GSgetTitle(GDgetEntry(gd, j));
+	  ok = fprintf(f, "%s\n", (cp == NULL) ? "" : cp) >= 0;
+	  twirl();
+     }
+     if (!ok)
+	  CursesErrorMsg(Gtxt("Problems Writing",123));
+
+     Save_close(f, saveto, tmpname, ok);
+}
+
 
 /*
  * This procedure saves a directory (menu) list to a file.
@@ -1442,107 +1843,43 @@ Save_file(GopherObj *gs, char *saveto, char *view)
 void
 Save_list(GopherDirObj *gd)
 {
-     char    Title[256], Userfilename[128];
-     char    *cp, *saveto;
-     int     numitems, j;
-     char    buf[128];
-     boolean Openpipe = FALSE;
-     FILE    *f;
+     String  *name = STRnew();
+     char    *cp;
+     boolean piped;
 
-     *Userfilename = '\0';
-
-     sprintf(Title,"%s", GDgetTitle(gd));
-     if (CURGetOneOption(CursesScreen, Title, 
-			 Gtxt("Save list of items in file:",137),
-                         Userfilename)<0)
-	  return;
-     saveto = Userfilename;
-     if (*saveto == '\0')
-	  return;
-
+     if (Save_askname(GDgetTitle(gd), Gtxt("Save list of items in file:",137),
+		      FALSE, name)
+	 && STRget(name) != NULL && *STRget(name) != '\0'
 #ifndef VMS
-     if (*saveto == '|') {
-	  /** Open a pipe! **/
-	  Openpipe = TRUE;
-	  saveto++;
-     }
-     
-     if (*saveto == '~') {
-	  /*** Save in our home directory ***/
-	  if (*(saveto + 1) == '/' && (cp = getenv("HOME")) != NULL) {
-	       /*** Expand ~ to the home directory ***/
-	       strcpy(buf,cp);
-	       buf[strlen(cp)]='/';
-	       strcpy(buf+strlen(cp) +1, saveto+2);
-	       strcpy(saveto, buf);
-	  } else {
-	  /*** Save in someone else's home directory ***/
-	       struct passwd *pass;
-
-	       cp = strchr(saveto,'/');
-	       *cp = '\0';
-	       pass = getpwnam(saveto+1);
-	       if (pass != NULL) {
-		    /** align in prep for the home dir **/
-		    strcpy(buf,pass->pw_dir);
-		    buf[strlen(pass->pw_dir)]='/';
-		    strcpy(buf+strlen(pass->pw_dir)+1,cp+1);
-		    strcpy(saveto,buf);
-		    
-	       } else {
-		    char tmpstr[256];
-		    sprintf(tmpstr, Gtxt("No such user '%s'",114), saveto+1);
-		    CursesErrorMsg(tmpstr);
-		    return;
-	       }
-	  }
-     }
+	 && Save_expandhome(name)
 #endif
-
-#if defined(VMS) && defined(VMSRecords)
-     f = fopen_VAR(saveto, "w+");
-#else
-     if (Openpipe)
-	  f = popen(saveto, "w+");
-     else
-	  f = fopen(saveto, "w+");
-#endif
-
-     if (f == NULL) {
-	  char tempstr[128];
-
-	  sprintf(tempstr, Gtxt("Couldn't create '%s'",80), saveto);
-	  /** Should give better error messages here **/
-	  CursesErrorMsg(tempstr);
-	  return;
-     }
-     
-     /*** Write the Title, and put the Searchstring, ***/
-     /*** if present, on the next line.              ***/
-     sprintf(buf,"  %s\n\n", GDgetTitle(gd));
-     if (Searchstring != NULL)
-          if ((cp = strstr(buf, Searchstring)) != NULL)
-	       *(cp-1) = '\n';
-     if (fwrite(buf, strlen(buf), 1, f) <= 0)
-          CursesErrorMsg(Gtxt("Problems Writing",123));
-     twirl();
-
-     /*** Write the Items ***/
-     numitems = GDgetNumitems(gd);
-     for (j = 0; j < numitems; j++) {
-          sprintf(buf, "%s\n", GSgetTitle(GDgetEntry(gd, j))); 
-          if (fwrite(buf, strlen(buf), 1, f) <= 0) {
-               CursesErrorMsg(Gtxt("Problems Writing",123));
-          }
-	  twirl();
+	 ) {
+	  cp = STRget(name);
+	  piped = Save_ispipe(cp);
+	  Save_listto(gd, piped ? cp + 1 : cp, piped);
      }
 
-     if (Openpipe)
-          pclose(f);
-     else
-          fclose(f);
+     STRdestroy(name);
 }
 
+
+
+/*
+ * Remove a "&" from the end of a display command.  Returns TRUE if there was
+ * one.
+ */
+
+boolean
+CutAmpersand(char *command)
+{
+     size_t len = strlen(command);
+
+     if (len == 0 || command[len - 1] != '&')
+	  return(FALSE);
+
+     command[len - 1] = '\0';
+     return(TRUE);
+}
 
 
 /*
@@ -1554,12 +1891,13 @@ Save_list(GopherDirObj *gd)
 void
 GSdisplay(GopherObj *gs)
 {
-     char command[MAXSTR];
+     char command[RCCOMMANDSIZE];
      char *file = GSgetLocalFile(gs);
      char *view = GSgetLocalView(gs);
 
 #ifdef VMS
      char *cp;
+     boolean fits = TRUE;
      int return_status;
      /** Keep DECC from complaining **/
      struct dsc$descriptor_s  command_desc;
@@ -1569,7 +1907,7 @@ GSdisplay(GopherObj *gs)
 
 
      /** Search for a helper application **/
-     RCdisplayCommand(GlobalRC, view, file, command);
+     RCdisplayCommand(GlobalRC, view, file, command, sizeof(command));
 
      Debug("Displaying view %s ", view);
      Debug("command %s ", command);
@@ -1595,9 +1933,15 @@ GSdisplay(GopherObj *gs)
 	  for (cp = command; *cp; cp++)
                *cp = _toupper(*cp);
 	  if (strstr(command, "/READ") == NULL)
-	       strcat(command,"/READ");
+	       fits = BUFcat(command, sizeof(command), "/READ");
 	  if (strstr(command, "/NOJOU") == NULL)
-	       strcat(command,"/NOJOU");
+	       fits = fits && BUFcat(command, sizeof(command), "/NOJOU");
+
+	  if (!fits) {
+	       CURenter(CursesScreen);
+	       CursesErrorMsg("The command is too long");
+	       return;
+	  }
 
 	  /** Load the descriptor and call TPU **/
           command_desc.dsc$w_length  = strlen(command);
@@ -1626,8 +1970,19 @@ GSdisplay(GopherObj *gs)
 	  return;
      }
      else {
-	  CURexit(CursesScreen);
-	  FIOsystem(command);
+	  /* The caller may remove the file when we return, so we have to wait
+	     even if the command ends with "&". */
+	  (void) CutAmpersand(command);
+#ifndef VMS
+	  if (*command == '|') {
+	       if (!Pipe_file(command + 1, file))
+		    return;
+	  } else
+#endif
+	  {
+	       CURexit(CursesScreen);
+	       FIOsystem(command);
+	  }
 	  if (GSgetType(gs) != A_APP) {
 	       GSprompter(gs, view, command);
 	  }
@@ -1641,10 +1996,12 @@ GSdisplay(GopherObj *gs)
  */
 
 void
-GSprompter(GopherObj *gs, char *view, char *command)
+GSprompter(GopherObj *gs, const char *view, char *command)
 {
      int ch;
+     char printcmd[RCCOMMANDSIZE];
 
+     CURdiscardInput();
 #ifdef VMS
      printf(Gtxt("\nPress %sRETURN%s to continue",184),
      	    CURgetHighon(CursesScreen), CURgetHighoff(CursesScreen));
@@ -1673,19 +2030,19 @@ GSprompter(GopherObj *gs, char *view, char *command)
      }
 #endif
 #else /*** Unix: ****/
-     printf(Gtxt("\nPress <RETURN> to continue",185));
+     fputs(Gtxt("\nPress <RETURN> to continue",185), stdout);
 
      if (!SecureMode && !NoShellMode)
-	  printf(Gtxt(",\n   <m> to mail, <D> to download, <s> to save, or <p> to print:",64));
+	  fputs(Gtxt(",\n   <m> to mail, <D> to download, <s> to save, "
+		     "or <p> to print:",64), stdout);
 #ifndef NOMAIL
      else
-	  printf(Gtxt(", <m> to mail, <D> to download:",63));
+	  fputs(Gtxt(", <m> to mail, <D> to download:",63), stdout);
 #else
      else
-	  printf(Gtxt(", <D> to download:",238));
+	  fputs(Gtxt(", <D> to download:",238), stdout);
 #endif
 #endif
-     fflush(stdin);
      fflush(stdout);
      noecho();
      cbreak();
@@ -1728,8 +2085,7 @@ GSprompter(GopherObj *gs, char *view, char *command)
 		    break;
 
 	       default:
-		    puts(CURgetBell(CursesScreen));
-		    fflush(stdout);
+		    Ring_bell();
 		    ch=0;
 		    break;
 	       }
@@ -1762,11 +2118,12 @@ GSprompter(GopherObj *gs, char *view, char *command)
 #ifdef VMS
                     (void) getchar();
 #endif
-		    if (!RCprintCommand(GlobalRC, view, GSgetLocalFile(gs), command)) {
+		    if (!RCprintCommand(GlobalRC, view, GSgetLocalFile(gs),
+					printcmd, sizeof(printcmd))) {
 			 CursesErrorMsg(Gtxt("Sorry, cannot print this document",155));
 			 return;
 		    }
-		    FIOsystem(command);
+		    FIOsystem(printcmd);
 		    break;
 		    
 	       case 'm':
@@ -1787,8 +2144,7 @@ GSprompter(GopherObj *gs, char *view, char *command)
 		    
 	       default:
 		    Debugmsg("GSdisplayAfter - beep\r\n");
-		    puts(CURgetBell(CursesScreen));
-		    fflush(stdout);
+		    Ring_bell();
 		    ch=0;
 		    break;
 	       }
@@ -1806,10 +2162,10 @@ GSprompter(GopherObj *gs, char *view, char *command)
  */
      
 void
-CursesMsg(char *Message, char *title)
+CursesMsg(const char *Message, const char *title)
 {
-     char *mess[2];
-     
+     const char *mess[2];
+
      mess[0] = Message;
      mess[1] = NULL;
 
@@ -1828,7 +2184,7 @@ CursesMsg(char *Message, char *title)
  */
 
 void
-CursesErrorMsg(char *Message)
+CursesErrorMsg(const char *Message)
 {
      CursesMsg(Message, Gtxt("Gopher Error",90));
 }
@@ -1844,7 +2200,7 @@ CursesErrorMsg(char *Message)
 #endif
 
 int
-logrequest(char *msg, GopherObj *gs)
+logrequest(const char *msg, GopherObj *gs)
 {
 #ifdef CLIENT_LOGGER
      static boolean inited = FALSE;
@@ -1916,6 +2272,9 @@ static char sccsid[] = "@(#)syslog.c    5.3 (Berkeley) 9/17/85";
 #endif /* __ALPHA */
 
 #define MAXLINE 1024			/* max message size */
+
+/* How much room is left in outline in syslog() */
+#define OUTLEFT(o)	((size_t) (outline + sizeof(outline) - (o)))
 
 #define PRIMASK(p)	(1 << ((p) & LOG_PRIMASK))
 #define PRIFAC(p)	(((p) & LOG_FACMASK) >> 3)
@@ -2015,27 +2374,27 @@ syslog(pri, fmt, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9)
 
 	/* build the message */
 	o = outline;
-	sprintf(o, "<%d>", pri);
+	(void) BUFprintf(o, OUTLEFT(o), "<%d>", pri);
 	o += strlen(o);
 	time(&now);
-	sprintf(o, "%.15s ", ctime(&now) + 4);
+	(void) BUFprintf(o, OUTLEFT(o), "%.15s ", ctime(&now) + 4);
 	o += strlen(o);
 	if (LogTag && strcmp(LogTag, "dprintf")) {
-		strcpy(o, LogTag);
+		(void) BUFcopy(o, OUTLEFT(o), LogTag);
 		o += strlen(o);
 	}
 	if (LogStat & LOG_PID) {
-		sprintf(o, "[Pid 0x%x]", getpid());
+		(void) BUFprintf(o, OUTLEFT(o), "[Pid 0x%x]", getpid());
 		o += strlen(o);
 	}
 	if (LogTag  &&	strcmp(LogTag, "dprintf")) {
-		strcpy(o, ": ");
-		o += 2;
+		(void) BUFcopy(o, OUTLEFT(o), ": ");
+		o += strlen(o);
 	}
 
 	b = buf;
 	f = fmt;
-	while ((c = *f++) != '\0' && c != '\n' && b < &buf[MAXLINE]) {
+	while ((c = *f++) != '\0' && c != '\n' && b < &buf[MAXLINE - 2]) {
 		if (c != '%') {
 			*b++ = c;
 			continue;
@@ -2045,12 +2404,14 @@ syslog(pri, fmt, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9)
 			*b++ = c;
 			continue;
 		}
-		sprintf(b, "%s", vms_errno_string() );
+		/* Leave room for the newline */
+		(void) BUFcopy(b, &buf[MAXLINE] - b, vms_errno_string());
 		b += strlen(b);
 	}
 	*b++ = '\n';
 	*b = '\0';
-	sprintf(o, buf, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9);
+	(void) BUFprintf(o, OUTLEFT(o), buf, p0, p1, p2, p3, p4, p5, p6, p7,
+			 p8, p9);
 	c = strlen(outline);
 	if (c > MAXLINE)
 		c = MAXLINE;
@@ -2080,12 +2441,13 @@ syslog(pri, fmt, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9)
 
 	o = outline;
 	if (LogTag && strcmp(LogTag, "dprintf"))  {
-		strcpy(o, LogTag);
+		(void) BUFcopy(o, OUTLEFT(o), LogTag);
 		o += strlen(o);
-		*o++ = ':';
-		*o++ = ' ';
+		(void) BUFcopy(o, OUTLEFT(o), ": ");
+		o += strlen(o);
 	}
-	sprintf(o, fmt, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9);
+	(void) BUFprintf(o, OUTLEFT(o), fmt, p0, p1, p2, p3, p4, p5, p6, p7,
+			 p8, p9);
 	c = strlen(outline);
 	if (c > MAXLINE)
 		c = MAXLINE-1;
@@ -2114,7 +2476,7 @@ openlog(ident, logstat, logfac)
 	if (LogFile >= 0)
 		return;
 	SyslogAddr.sa_family = AF_UNIX;
-	strncpy(SyslogAddr.sa_data, logname, sizeof SyslogAddr.sa_data);
+	(void) BUFcopy(SyslogAddr.sa_data, sizeof SyslogAddr.sa_data, logname);
 	if (!(LogStat & LOG_ODELAY)) {
 		LogFile = socket(AF_UNIX, SOCK_DGRAM, 0);
 #ifdef ORIG

@@ -2,7 +2,7 @@
 #
 # After changing this file, run
 #     git ls-files -ci --exclude-standard
-# to check that no tracked file is ignored.
+# to make sure that it doesn't match a tracked file.
 
 # Editors, patches, Python, and tags
 *~
@@ -20,6 +20,7 @@ __pycache__/
 /object/shared
 /gopher/gopher
 /gophfilt/gophfilt
+/tests/unit/bin/
 
 # Message catalogs
 /gopher/locales/*.cat
@@ -38,7 +39,6 @@ Makefile
 # Debian package build
 /build-stamp
 /configure-stamp
-/getloadavg.c
 /debian/.debhelper/
 /debian/autoreconf.*
 /debian/debhelper-build-stamp

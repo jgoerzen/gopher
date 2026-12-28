@@ -11,7 +11,10 @@
 #define GLOCALE_H
 
 
-#if defined(_XOPEN_SOURCE) || defined(_AIX) || defined(__osf__)
+/* On Linux, the C library may define _XOPEN_SOURCE in some source files and
+   not in others, but GINTERNATIONAL has to be the same in all of them. */
+#if (defined(_XOPEN_SOURCE) && !defined(__linux__)) || defined(_AIX) || \
+    defined(__osf__)
 #  define GINTERNATIONAL
 #endif
 
@@ -20,8 +23,8 @@
 #  define LC_ALL ""
    void setlocale(char *, char *);
    void rsetlocale(int);
-   char *Gtxt(char *, int);
-   int Gtxtopen(char *,int);
+   const char *Gtxt(const char *, int);
+   int Gtxtopen(const char *,int);
    char *catgets(int, int, int, char *);
 #  define A_LANGUAGE		    '\001'
 #  define GINTERNATIONAL
@@ -70,9 +73,9 @@
 
      extern nl_catd Gcatd;
 
-     char	*Gtxtlocale();
-     char	*Gtxt();
-     nl_catd	 Gtxtopen();
+     char	*Gtxtlocale(int type, const char *str);
+     const char	*Gtxt(const char *defaultString, int msgNumber);
+     nl_catd	 Gtxtopen(const char *catname, int flags);
 
 #  endif /* GINTERNATIONAL */
 #endif /* VMS */

@@ -87,18 +87,12 @@ void         GDinit(GopherDirObj *);
 void         GDsetLocation(GopherDirObj *gd, GopherObj *gs);
 void         GDaddGS(GopherDirObj *gd, GopherObj *gs);
 void         GDaddGSmerge(GopherDirObj *gd, GopherObj *gs);
-void         GDsort(GopherDirObj *);
-void         GDtoNet(GopherDirObj *gd, int sockfd, GSformat fmt, char *ticket, 
-		     void (*prefcn)(GopherObj *, int));
-void         GDplustoNet(GopherDirObj *gd, int sockfd, char **filter, 
-			 char *ticket);
-void         GDfromNet(GopherDirObj *gd, int sockfd, int (*eachitem)());
-int          GDplusfromNet(GopherDirObj *gd, int fd, int (*eachitem)());
-void         GDgrow();
-void         GDfromLink(GopherDirObj *, FileIO *, char *, int, char*, char*);
+void         GDfromNet(GopherDirObj *gd, int sockfd, int (*eachitem)(void));
+int          GDplusfromNet(GopherDirObj *gd, int fd, int (*eachitem)(void));
+void         GDfromLink(GopherDirObj *, FileIO *, const char *, int);
 void         GDtoLink(GopherDirObj *gd, int fd);
 GopherDirObj *GDdeleteGS(GopherDirObj	*gd, int j);
-int          GDSearch(GopherDirObj *gd, char *text);
+int          GDSearch(GopherDirObj *gd, const char *text);
 #endif /* GDGOPHERDIR_H */
 
 

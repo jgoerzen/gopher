@@ -56,16 +56,16 @@ install_domain: install-help
 #
 
 install : install-help
-	-mkdir $(CLIENTLIB)/gophernls
-	cp *.cat* $(CLIENTLIB)/gophernls
+	@INSTALL@ -d -m 0755 $(DESTDIR)$(CLIENTLIB)/gophernls
+	cp *.cat* $(DESTDIR)$(CLIENTLIB)/gophernls
 
 # Sites without X/Open use the raw message files
 
 install-msg: install-help
-	-mkdir $(CLIENTLIB)/gophernls
-	cp *.msg $(CLIENTLIB)/gophernls
+	@INSTALL@ -d -m 0755 $(DESTDIR)$(CLIENTLIB)/gophernls
+	cp *.msg $(DESTDIR)$(CLIENTLIB)/gophernls
 
 
 # Everyone keeps localized help files in the same place
 install-help: 
-	@INSTALL@ gopher.hlp.Fr $(CLIENTLIB)
+	@INSTALL@ -m 0644 gopher.hlp.Fr $(DESTDIR)$(CLIENTLIB)

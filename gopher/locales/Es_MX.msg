@@ -1,15 +1,17 @@
-$
+$ codeset=ISO-8859-1
+$set 1
+$ 
 $ Translation courtesy of Fernando Garcia-Loygorri <fernando@ender.upc.es>
 $ Modify by Daniel Trejo-Medina <dantm@condor.dgsca.unam.mx>
 
 
-$
+$ 
 $quote "
 
 
-$
+$ 
 $ Welcome message...
-$
+$ 
 
 1 "¡Bienvenido al maravilloso mundo de Gopher!\n\n"
 2 "Hay limitaciones en el uso de Gopher y no está\n"
@@ -22,12 +24,12 @@ $
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "¡No puedo escribir el archivo de configuración de Gopher!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 9 "Utilice: %s [-sSbDr] [-T tipo] [-p ruta] [-t titulo] [hostname puerto]+\n"
 10 "     -s      Modo seguro, usuarios sin cuenta propia\n"
@@ -39,9 +41,9 @@ $
 16 "     -r      Usuario remoto\n"
 17 "     -D      Modo de depuración\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "Ayuda de Paginador"
 19 "u, ^G, izquierda : Volver al menú"
@@ -68,9 +70,9 @@ $
 32 "Configuración de las aplicaciones de impresión"
 33 "Definición de un tipo de contenido nuevo"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "¡¡¡Aviso!!!, va a abandonar el programa Gopher"
 35 "de Internet y a conectarse a otro servidor. Si"
 36 "se queda atorado, pulse la tecla de Control junto" 
@@ -79,22 +81,22 @@ $
 39 "Conectando a %.40s, puerta %d usando %s."
 40 "Conectando a %.40s usando %s."
 41 "Use como login \"%.40s\" para entrar"
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "¡¡¡Aviso!!!, va a abandonar el cliente Gopher de"
 43 "Internet y a conectarse a un Lector de HTML. Use la Ayuda"
 44 "del Lector si no está familiarizado con sus órdenes."
 45 "Al salir del Lector, será devuelto al cliente Gopher"
 46 "de Internet."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "Lo sienta, este cliente no da soporte a HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "Lo siento, no puedo encontrar un administrador para este elemento"
 
 $ 
@@ -252,9 +254,9 @@ $
 198 "[Ayuda: ^-]  [Cancelar: ^G]"
 199 "[Valores ciclicos: Espacio]  [Listar Valores: l]"
 200 "Seleccione un elemento"
-$
+$ 
 $ Elegir menu..
-$
+$ 
 201 "Ayuda Rapida"
 202 "^G          : Cancelar"
 203 "Abajo, ^N   : Siguiente Opción"
@@ -283,9 +285,9 @@ $ Default language/region gopher+ view to choose
 
 232 "¿Habla español de America Latina?"
 
-$
+$ 
 $ Add to post-pager option list in SecureMode and NoShellMode
-$
-237 ", %sm%s para enviar por correo, %sD%s para transferir:"
-238 ", <m> para enviar por correo, <D> para transferir:"
+$ 
+237 ", %sD%s para transferir:"
+238 ", <D> para transferir:"
 

@@ -159,20 +159,22 @@ struct CursesStruct {
      int COLS;
      int ROWS;
      
-     int Box_ul;
-     int Box_ur;
-     int Box_ll;
-     int Box_lr;
-     int Box_vline;
-     int Box_hline;
-     int Box_tt;
-     int Box_bt;
-     int Box_lt;
-     int Box_rt;
-     int Box_ct;
+     chtype Box_ul;
+     chtype Box_ur;
+     chtype Box_ll;
+     chtype Box_lr;
+     chtype Box_vline;
+     chtype Box_hline;
+     chtype Box_tt;
+     chtype Box_bt;
+     chtype Box_lt;
+     chtype Box_rt;
+     chtype Box_ct;
 
-     void (*sigtstp)();
-     void (*sigwinch)();
+     void (*sigtstp)(int);
+
+     /* The terminal size changed and stdscr isn't redrawn yet */
+     boolean resized;
 };
 
 typedef struct CursesStruct CursesObj;
@@ -226,12 +228,16 @@ enum curtype {
 };
 typedef enum curtype Curreqtype;
 
+/*
+ * An item of a form.  REQitemnew() allocates stowage, and REQitemdestroy()
+ * frees it along with prompt and choices.
+ */
 struct Requestitem_struct {
-     char       *prompt;
+     const char *prompt;
      char       *stowage;
      Curreqtype thing;
      int        chooseitem;
-     char       **choices;
+     const char *const *choices;
 };
 
 typedef struct Requestitem_struct Requestitem;
@@ -261,7 +267,6 @@ typedef struct Requestitem_struct Requestitem;
 #define CURsetHighon(a,b)  (STRset((a)->Highlighton,(b)))
 #define CURsetHighoff(a,b) (STRset((a)->Highlightoff,(b)))
 #define CURsetSIGTSTP(a,b) ((a)->sigtstp=(b))
-#define CURsetSIGWINCH(a,b) ((a)->sigwinch=(b))
 
 #ifdef HAVE_WSTANDOUT
 #define wboldout(win)       (wstandout(win))
@@ -286,31 +291,38 @@ typedef struct Requestitem_struct Requestitem;
 
 CursesObj *CURnew(void);
 void      CURinit(CursesObj *cur);
-void      CURcenterline(CursesObj *cur, WINDOW *win, char *theline, 
+void      CURcenterline(CursesObj *cur, WINDOW *win, const char *theline,
 			int yval, int windowidth, boolean bright);
 void      CURrightline(CursesObj *cur, char *theline, int yval);
 void      CURenter(CursesObj *cur);
 void      CURexit(CursesObj *cur);
-int       CURgetstr();
 int       CURgetch(CursesObj *cur);
-void      CURresize(CursesObj *cur);
 int       CURoutchar(int c);
-int       CURGetOneOption(CursesObj *cur, char *Title, char *OptionName,
-			  char *Response);
+int       CURGetOneOption(CursesObj *cur, const char *Title,
+			  const char *OptionName, char *Response);
 void      CURBeep(CursesObj *cur);
+void      CURdiscardInput(void);
 void      CURwenter(CursesObj *cur, WINDOW *win);
 void      CURsetGraphicsChars(CursesObj *cur, char *termtype);
-int       CUROldGetOneOption(CursesObj *cur, char *OptionName, char *Response);
+int       CUROldGetOneOption(CursesObj *cur, const char *OptionName,
+			     char *Response);
 int       CURwgetch(CursesObj *cur, WINDOW *window);
-int       CURrequester(CursesObj *cur, char *Wintitle, Requestitem **items);
-int       CURDialog(CursesObj *cur, char *Wintitle, char **Message);
-void      CURgetYesorNo(CursesObj *cur, char *OptionName, char *Response);
-int       CURRequest(CursesObj *cur, char *Wintitle, char **Prompts, 
+int       CURrequester(CursesObj *cur, const char *Wintitle,
+		       Requestitem **items);
+int       CURDialog(CursesObj *cur, const char *Wintitle,
+		    const char *const *Message);
+void      CURgetYesorNo(CursesObj *cur, const char *OptionName,
+			char *Response);
+char     *CURinputline(const char *text);
+int       CURRequest(CursesObj *cur, const char *Wintitle,
+		     const char *const *Prompts,
                      char **Stowages);
 
-int       CURChoice(CursesObj *cur, char *WinTitle, char **Choices, 
-                    char *Prompt, int DefaultChoice);
-void      CURbutton(CursesObj *cur, WINDOW *win, char *Label, boolean bright);
+int       CURChoice(CursesObj *cur, const char *WinTitle,
+		    const char *const *Choices,
+                    const char *Prompt, int DefaultChoice);
+void      CURbutton(CursesObj *cur, WINDOW *win, const char *Label,
+		    boolean bright);
 void      CURbox(CursesObj *cur, WINDOW *win, int height, int width);
 int       CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, 
                      int maxlength, boolean hidden);

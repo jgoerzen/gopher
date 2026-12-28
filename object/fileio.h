@@ -97,8 +97,8 @@
 
 struct fileio_struct 
 {
-     int     bufindex;
-     int     bufdatasize;
+     off_t   bufindex;
+     off_t   bufdatasize;
      int     bytepos;
      char    *buf;
 
@@ -145,7 +145,7 @@ typedef struct fileio_struct FileIO;
  */
 
 #if defined(VMS)
-    int DCLsystem(/* char */);
+    int DCLsystem(char *command);
 #   define system(a) DCLsystem(a)
 
     /**  Note that Multinet already has socket_*  **/
@@ -174,19 +174,20 @@ typedef struct fileio_struct FileIO;
 
 /** Forward Declarations **/
 
-FileIO *FIOopenUFS(char *fname, int flags, int mode);
+FileIO *FIOopenUFS(const char *fname, int flags, int mode);
+FILE   *FIOmktemp(const char *dir, char **name);
 FileIO *FIOopenfd(int fd, int issocket);
-FileIO *FIOopenProcess(char *prog, char **args, char   *rw);
-FileIO *FIOopenCmdline(char *cmd, char *rw);
+FileIO *FIOopenProcess(const char *prog, char **args, const char *rw);
+FileIO *FIOopenCmdline(const char *cmd, const char *rw);
 int     FIOclose(FileIO *fio);
-int     FIOwriten(FileIO *fio, char *ptr, int nbytes);
-int     FIOwritestring(FileIO *, char *);
+int     FIOwriten(FileIO *fio, const char *ptr, int nbytes);
+int     FIOwritestring(FileIO *, const char *);
 int     FIOreadbuf(FileIO *fio, char *newbuf, int newbuflen);
-int     FIOreadn(FileIO *fio, char   *ptr, int nbytes);
 int     FIOreadline(FileIO *fio, char *ptr, int maxlen);
 int     FIOreadlinezap(FileIO *fio, char *ptr, int maxlen);
 int     FIOreadtoken(FileIO *fio, char *ptr, int maxlen, char zechar);
 int     FIOwaitpid(FileIO *fio);
-int     FIOsystem(char *cmd);
+int     FIOsystem(const char *cmd);
+int     FIOsystemargs(const char *cmd, const char *value, char *const *more);
 void    FIOdestroy(FileIO *fio);
 #endif

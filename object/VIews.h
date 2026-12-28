@@ -70,15 +70,18 @@ typedef struct view_struct VIewobj;
 #define VIsetComments(a,b) (STRset((a)->comments,(b)))
 
 /** Real view functions in VIews.c **/
-VIewobj *VInew();
+VIewobj *VInew(void);
 void     VIinit(VIewobj *vi);
 void     VIcpy(VIewobj *videst, VIewobj *viorig);
+void *VInewDA(void);
+void  VIinitDA(void *elem);
+void  VIdestroyDA(void *elem);
+void  VIcpyDA(void *dest, void *orig);
 void     VIdestroy(VIewobj *vi);
-void     VItoLine(VIewobj *vi, char *tmpstr);
 boolean  VIfromLine(VIewobj *vi, char *line);
-char    *VIgetViewnLang(VIewobj *vi, char *line);
-char    *VIgetPrettyView(VIewobj *vi, char *line);
-char    *VIprettyLang(VIewobj *vi, char *currentlang);
+const char *VIgetViewnLang(VIewobj *vi, char *line, size_t size);
+const char *VIgetPrettyView(VIewobj *vi, char *line, size_t size);
+const char *VIprettyLang(VIewobj *vi, const char *currentlang);
 
 /*******************************************************/
 /** This stuff is for a dynamic array of VIewobjs     **/
@@ -86,7 +89,8 @@ char    *VIprettyLang(VIewobj *vi, char *currentlang);
 #include "DAarray.h"
 
 typedef DynArray VIewArray;
-#define VIAnew(a)        (DAnew((a),(void * (*)(void *)) VInew, (void (*)(void *)) VIinit, (void (*)(void *)) VIdestroy, (void (*)(void *, void *)) VIcpy))
+#define VIAnew(a)        \
+     (DAnew((a), VInewDA, VIinitDA, VIdestroyDA, VIcpyDA))
 #define VIAinit(a)       (DAinit((a)))
 #define VIAgetTop(a)     (DAgetTop(a))
 #define VIAgetEntry(a,b) (VIewobj*)(DAgetEntry(a,b))

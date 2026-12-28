@@ -1,0 +1,384 @@
+name: CI
+
+on:
+  pull_request:
+    paths-ignore:
+      - '**.md'
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**.md'
+  workflow_call:
+    inputs:
+      upload-artifact:
+        description: Upload built gopher binaries as artifacts
+        type: boolean
+        default: false
+      matrix:
+        description: >-
+          JSON array of {os, platform, arch, libc, configure-args, label}
+          entries to build and test.  libc is "musl" for a static Linux
+          build and is absent otherwise.  configure-args is optional.
+          release.yml overrides this with the full release platform set.
+          Empty here because workflow_call input defaults only apply when
+          this workflow is invoked via workflow_call.  The default for
+          push and pull_request triggers is in the || fallback below.
+        type: string
+        default: ''
+      version:
+        description: >-
+          Release version string (such as "3.0.20"), used only to label
+          the BSD release binaries below.  release.yml supplies this.
+          Push and pull request triggers never upload artifacts.
+        type: string
+        default: ''
+
+# None of these jobs push commits, comment on PRs, or otherwise write
+# to the repo; they only check it out, build, and test it.
+permissions:
+  contents: read
+
+# Cancel a run in favor of a newer one for the same PR or branch.
+# Release runs (triggered by a tag push via workflow_call) get a group
+# per tag, since github.ref differs from any branch/PR ref.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number ||
+    github.ref }}
+  cancel-in-progress: true
+
+# Every job runs "touch configure" after the checkout, since git doesn't
+# preserve file times and make would run autoconf if configure.in were
+# newer.
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      # Pull requests test amd64, macOS, and armhf and i386 musl for
+      # 32-bit coverage.  Pushes to master also build arm64 musl, which
+      # we leave out of pull requests to keep them fast.
+      #
+      # The first list runs on push to master.  The second runs on pull
+      # requests.  Fedora and BSD builds run in separate jobs.
+      matrix:
+        include: >-
+          ${{ fromJson(inputs.matrix || (github.event_name == 'push' && '[
+          {"os":"ubuntu-26.04","platform":"linux","arch":"amd64","label":"ubuntu26.04-amd64"},
+          {"os":"ubuntu-26.04","platform":"linux","arch":"amd64","configure-args":"--enable-locale --enable-debug CFLAGS=\"-g -O2 -DMODIFIABLE_GRIPE_TO\"","label":"ubuntu26.04-amd64-locale"},
+          {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","libc":"musl","label":"ubuntu24.04-arm64-musl"},
+          {"os":"ubuntu-24.04-arm","platform":"linux","arch":"armhf","libc":"musl","label":"ubuntu24.04-armhf-musl"},
+          {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"debian13-i386-musl"},
+          {"os":"macos-latest","platform":"macos","arch":"arm64","label":"macos-arm64"}
+          ]' || '[
+          {"os":"ubuntu-26.04","platform":"linux","arch":"amd64","label":"ubuntu26.04-amd64"},
+          {"os":"ubuntu-26.04","platform":"linux","arch":"amd64","configure-args":"--enable-locale --enable-debug CFLAGS=\"-g -O2 -DMODIFIABLE_GRIPE_TO\"","label":"ubuntu26.04-amd64-locale"},
+          {"os":"ubuntu-24.04-arm","platform":"linux","arch":"armhf","libc":"musl","label":"ubuntu24.04-armhf-musl"},
+          {"os":"ubuntu-26.04","platform":"linux","arch":"i386","libc":"musl","label":"debian13-i386-musl"},
+          {"os":"macos-latest","platform":"macos","arch":"arm64","label":"macos-arm64"}
+          ]')) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libncurses-dev \
+            pkg-config check python3-pytest python3-pytest-xdist \
+            python3-pytest-timeout
+
+      - name: Install macOS dependencies
+        if: matrix.platform == 'macos'
+        run: |
+          # The macOS runner image comes with aws/tap for its awscli, which
+          # makes every brew command print an untrusted-tap warning
+          brew untap aws/tap || true
+          brew install check pkgconf
+          pip3 install --break-system-packages \
+            pytest pytest-xdist pytest-timeout
+
+      # The musl builds use ncurses and check built from source.  The cache
+      # key has a hash of the build script, so it changes along with the
+      # pinned versions.
+      - name: Cache musl ncurses/check
+        if: matrix.libc == 'musl'
+        uses: actions/cache@v6
+        with:
+          path: .ci-cache/musl-libs
+          key: >-
+            musl-libs-${{ matrix.arch }}-${{
+            hashFiles('tools/build-musl-libs.sh') }}
+
+      # armhf is cross-built on the arm64 runner, with the headers and
+      # spec files from musl-tools:armhf and the compiler from
+      # gcc-arm-linux-gnueabihf, by way of musl-gcc's REALGCC override.
+      #
+      # configure and the tests run armhf programs, which only some arm64
+      # runner hosts can do natively.  tools/armhf-exec-setup.sh sets up
+      # qemu-arm-static on the others.
+      #
+      # i386 builds inside a Debian container
+      # (tools/i386-musl-container.sh) for the i486 instruction set.  The
+      # amd64 runner can run the result, so the Python tests don't need
+      # the container.  The tests in tests/test_install.py need the
+      # compiler, so they skip there.
+      #
+      # The steps below share settings through GITHUB_ENV.  RUN holds the
+      # container prefix for i386 and is empty otherwise.
+      - name: Install musl toolchain
+        if: matrix.libc == 'musl'
+        run: |
+          P="$PWD/.ci-cache/musl-libs"
+          RUN=
+          MARCH=
+          case "${{ matrix.arch }}" in
+            armhf)
+              sudo apt-get install -y gcc-arm-linux-gnueabihf
+              sudo dpkg --add-architecture armhf
+              sudo apt-get update
+              sudo apt-get install -y musl-tools:armhf
+              tools/armhf-exec-setup.sh
+              tools/build-musl-libs.sh "$P" armhf
+              echo "REALGCC=arm-linux-gnueabihf-gcc" >> "$GITHUB_ENV"
+              ;;
+            i386)
+              RUN=tools/i386-musl-container.sh
+              MARCH=-march=i486
+              $RUN tools/build-musl-libs.sh "$P" i386
+              ;;
+            *)
+              sudo apt-get install -y musl-tools
+              tools/build-musl-libs.sh "$P"
+              ;;
+          esac
+          {
+            echo "RUN=$RUN"
+            echo "MUSL_CC=musl-gcc -static $MARCH -L$P/lib"
+            echo "MUSL_CFLAGS=-O2 -I$P/include -I$P/include/ncurses"
+            echo "PKG_CONFIG_PATH=$P/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+
+      - name: Configure
+        if: matrix.libc != 'musl'
+        run: |
+          touch configure
+          ./configure ${{ matrix.configure-args }} </dev/null
+
+      - name: Configure (musl)
+        if: matrix.libc == 'musl'
+        run: |
+          touch configure
+          $RUN ./configure ${{ matrix.configure-args }} \
+            CC="$MUSL_CC" CFLAGS="$MUSL_CFLAGS" </dev/null
+
+      - name: Build
+        run: $RUN make -j4
+
+      # The i386 binaries are for the i486, so fail if anything in them,
+      # including musl and libgcc, uses a later instruction
+      - name: Check i486 instruction set
+        if: matrix.arch == 'i386'
+        run: |
+          tools/check-i486-insns.sh gopher/gopher
+          tools/check-i486-insns.sh gophfilt/gophfilt
+
+      # PKG_CONFIG_PATH selects the musl build of the check library.  On
+      # i386, this all runs inside the container.
+      - name: C unit tests
+        run: $RUN make check
+
+      - name: Python test suite
+        run: python3 -m pytest -rs --durations=25 -n 8 tests
+
+      - name: Upload binaries
+        if: inputs.upload-artifact
+        uses: ./.github/actions/upload-binary
+        with:
+          label: ${{ matrix.label }}
+
+  # Run the tests with ASan and UBSan, since several of them check for
+  # memory errors that don't show otherwise.  abort_on_error makes a
+  # sanitizer report end the client with SIGABRT.  Leak detection is off
+  # because the client doesn't free everything before it exits.
+  #
+  # The option is in CC because the makefiles don't use CFLAGS to link.
+  asan:
+    if: ${{ !inputs.upload-artifact }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libncurses-dev \
+            pkg-config check python3-pytest python3-pytest-xdist \
+            python3-pytest-timeout
+
+      - name: Build with AddressSanitizer and UBSan
+        run: |
+          touch configure
+          ./configure CC="gcc -fsanitize=address,undefined" \
+            CFLAGS="-g -O1 -fno-omit-frame-pointer" </dev/null
+          make -j4
+
+      - name: C unit tests
+        run: make check
+
+      - name: Python test suite
+        run: python3 -m pytest -rs --durations=25 -n 8 tests
+
+  # Build and test with the compiler and libraries of the current Fedora
+  # release, except in release runs.
+  #
+  # This runs in a container on the Ubuntu runner.  --init reaps orphaned
+  # processes.
+  fedora-x86_64:
+    if: ${{ !inputs.upload-artifact }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: fedora:latest
+      options: --init
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            gcc make diffutils findutils gawk pkgconf-pkg-config \
+            ncurses-devel ncurses-base \
+            check-devel python3-pytest python3-pytest-xdist \
+            python3-pytest-timeout procps-ng shadow-utils util-linux
+
+      # Container steps run as root, but we want a regular user
+      - name: Set up unprivileged user
+        run: |
+          useradd -m gopher
+          chown -R gopher: .
+
+      - name: Build
+        run: |
+          touch configure
+          runuser -u gopher -- sh -c './configure </dev/null && make -j4'
+
+      - name: C unit tests
+        run: runuser -u gopher -- make check
+
+      # runuser keeps root's HOME, so set it here
+      - name: Python test suite
+        run: |
+          runuser -u gopher -- env HOME=/home/gopher \
+            python3 -m pytest -rs --durations=25 -n 8 tests
+
+  # FreeBSD/NetBSD/OpenBSD have no native GitHub-hosted runner, so these
+  # boot a QEMU VM inside the ubuntu-latest runner via vmactions.
+  #
+  # We want to test the cc and make from the base system, so don't install
+  # GNU make or another compiler here.
+  freebsd-x86_64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine host CPU count
+        id: cpus
+        run: echo "count=$(nproc)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test on FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          cpu: ${{ steps.cpus.outputs.count }}
+          usesh: true
+          prepare: |
+            pkg install -y check pkgconf python3 py312-pip
+            pip install pytest pytest-xdist pytest-timeout
+          run: |
+            set -e
+            touch configure
+            ./configure </dev/null
+            make
+            make check
+            python3.12 -m pytest -rs --durations=25 -n auto tests
+
+      - name: Upload binaries
+        if: inputs.upload-artifact
+        uses: ./.github/actions/upload-binary
+        with:
+          label: gopher-freebsd-amd64-${{ inputs.version }}
+
+  netbsd-x86_64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine host CPU count
+        id: cpus
+        run: echo "count=$(nproc)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test on NetBSD
+        uses: vmactions/netbsd-vm@v1
+        with:
+          cpu: ${{ steps.cpus.outputs.count }}
+          usesh: true
+          prepare: |
+            /usr/sbin/pkg_add pkgin
+            pkgin -y update
+            pkgin -y install check py313-pip pkgconf
+            python3.13 -m pip install pytest pytest-xdist pytest-timeout
+          run: |
+            set -e
+            touch configure
+            ./configure </dev/null
+            make
+            make check
+            python3.13 -m pytest -rs --durations=25 -n auto tests
+
+      - name: Upload binaries
+        if: inputs.upload-artifact
+        uses: ./.github/actions/upload-binary
+        with:
+          label: gopher-netbsd-amd64-${{ inputs.version }}
+
+  openbsd-x86_64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine host CPU count
+        id: cpus
+        run: echo "count=$(nproc)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test on OpenBSD
+        uses: vmactions/openbsd-vm@v1
+        with:
+          cpu: ${{ steps.cpus.outputs.count }}
+          usesh: true
+          prepare: |
+            pkg_add -I check py3-pip
+            # OpenBSD's Python is externally managed (PEP 668) and
+            # refuses a bare pip install, but this VM gets thrown away
+            # so we don't care
+            pip3 install --break-system-packages \
+              pytest pytest-xdist pytest-timeout
+          run: |
+            set -e
+            touch configure
+            ./configure </dev/null
+            make
+            make check
+            python3 -m pytest -rs --durations=25 -n auto tests
+
+      - name: Upload binaries
+        if: inputs.upload-artifact
+        uses: ./.github/actions/upload-binary
+        with:
+          label: gopher-openbsd-amd64-${{ inputs.version }}

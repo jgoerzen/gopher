@@ -1,10 +1,12 @@
+$ codeset=ISO-8859-1
+$set 1
 
 $quote "
 
 
 $ Translation courtesy of Tona Henderson <TAH@psulias.psu.edu>
 $ Welcome message...
-$
+$ 
 
 1 "elcome-Way o-tay e-thay onderful-way orld-way of-ay opher-Gay!\n\n"
 2 "opher-Gay as-hay imitations-lay on-ay its-ay use-ay and-ay omes-cay ithout-way\n"
@@ -17,12 +19,12 @@ $
 
 $ 
 $ Errors in .gopherrc
-$
+$ 
 8 "an't-cay ite-wray o-tay opher-gay onfiguration-cay ile-fay!!"
 
-$
+$ 
 $ Help for command line 
-$
+$ 
 
 9 "Usage-ay: %s [-sSbDr] [-T ype-tay] [-p ath-pay] [-t itle-tay] [ostname-hay ort-pay]+\n"
 10 "     -s      ecure-say ode-may, users-ay ithout-way own-ay account-ay\n"
@@ -34,9 +36,9 @@ $
 16 "     -r      emote-Ray user-ay\n"
 17 "     -D      ebug-Day ode-may\n"
 
-$
+$ 
 $ Pager help..
-$
+$ 
 
 18 "ager-Pay elp-Hay"
 19 "u, ^G, left : eturn-Ray o-tay enu-may"
@@ -63,9 +65,9 @@ $
 32 "onfigure-Cay inting-Pray Applications-Ay"
 33 "efine-Day ew-Nay ontent-Cay ype-Tay"
 
-$
+$ 
 $ Telnet connection
-$
+$ 
 34 "arning-Way!!!!!, ou-Yay are-ay about-ay o-tay eave-lay e-thay Internet-ay"
 35 "opher-Gay ogram-pray and-ay onnect-cay o-tay another-ay ost-hay. If-ay"
 36 "ou-yay et-gay uck-stay ess-pray e-thay ontrol-cay ey-kay and-ay e-thay"
@@ -74,22 +76,22 @@ $
 39 "onnecting-cay o-tay %.40s, ort-pay %d using-ay %s."
 40 "onnecting-cay o-tay %.40s using-ay %s."
 41 "Use-ay e-thay account-ay ame-nay \"%.40s\" o-tay og-lay in-ay"
-$
+$ 
 $ HTML menu
-$
+$ 
 42 "arning-Way!!!!!, ou-yay are-ay about-ay o-tay eave-lay e-thay Internet-ay opher-Gay"
 43 "ient-Clay and-ay onnect-cay o-tay an-ay HTML owser-Bray.  Use-ay e-thay owser-Bray"
 44 "elp-Hay if-ay ou-yay are-ay ot-nay amiliar-fay ith-way its-ay ommands-cay."
 45 "Upon-ay itting-quay om-fray e-thay owser-Bray, ou-yay ill-way e-bay eturned-ray o-tay"
 46 "e-thay Internet-ay opher-Gay ient-Clay."
-$
+$ 
 $ Other html msgs
-$
+$ 
 47 "orry-Say, is-thay ient-clay oes-day ot-nay upport-say HTML"
 
-$
+$ 
 $ gopher.c
-$
+$ 
 48 "an't-cay ind-fay an-ay administrator-ay or-fay is-thay item-ay, orry-say!"
 
 $ 
@@ -247,9 +249,9 @@ $
 198 "[elp-Hay: ^-]  [ancel-Cay: ^G]"
 199 "[ycle-Cay alues-Vay: Space]  [ist-Lay alues-Vay: l]"
 200 "elect-Say an-ay item-ay"
-$
+$ 
 $ Choose menu..
-$
+$ 
 201 "orm-Fay elp-Hay"
 202 "^G        : ancel-Cay"
 203 "Down, ^N  : ove-May o-tay ext-nay oice-chay"
@@ -274,33 +276,33 @@ $
 
 $ Default language/region gopher+ view to choose
 222 "En_iglatinpay"
-$
+$ 
 $  Multilingual HELP files are now possible
 $			If CONF.H defines GOPHERHELP_SECURE, make sure you
 $			have a separate file for secure users' help that 
 $			doesn't document features they're not allowed to use.
 $  For VMS:
-$
+$ 
 223 "GopherP_Dir:gopher.hlp"
 224 "GopherP_Dir:gopher.hlp_secure"
-$
+$ 
 $  For Unix:
-$
+$ 
 225 "/usr/local/lib/gopher.hlp"
 226 "/usr/local/lib/gopher.hlp_secure"
 
-$
+$ 
 $ Gripe Enhancements
-$
+$ 
 227 "orry-Say, an't-cay ubmit-say ipes-gray in-ay ecure-say ode-may"
 228 "annot-Cay end-say ail-may o-tay ull-nay address-ay..."
 229 "egarding-Ray e-thay ollowing-fay opher-Gay item-ay:\n"
 230 "o-Tay"
 231 "<ast-Lay ine-Lay>"
 
-$
+$ 
 $ A message that asks the User if they speak this language..
-$
+$ 
 232 "all-Shay e-way eak-spay ig-Pay atin-Lay?"
 
 233 " ownloading-Day %d ytes-bay"
@@ -308,14 +310,14 @@ $
 235 "    2400bps: %d inutes-may\n"
 236 "   14400bps: %d inutes-may\n\n"
 
-$
+$ 
 $ Add to post-pager option list in SecureMode and NoShellMode
-$
+$ 
 237 ", %sD%s o-tay ownload-day:"
 238 ", <D> o-tay ownload-day:"
 
-$
+$ 
 $ Sorry, only this language is available
 $	-- msg # overlap in v2.13 !!!
-$221 "orry-Say, only-ay ig-Pay atin-Lay is-ay available-ay"
+$ 221 "orry-Say, only-ay ig-Pay atin-Lay is-ay available-ay"
 
