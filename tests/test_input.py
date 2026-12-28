@@ -298,6 +298,18 @@ def define_type(client, *fields):
     client.send(b"\t".join(fields) + ACCEPT)
 
 
+@pytest.mark.parametrize("shell, allowed", [
+    (None, False), ("rsh", False), ("/bin/rsh", False),
+    ("", True), ("h", True), ("sh", True), ("ksh", True), ("/bin/sh", True)])
+def test_restricted_shell(server, start_client, shell, allowed):
+    """A user with a restricted shell can't set options."""
+    server.menu((b"0item", b"/f"))
+    client = start_client(SHELL=shell)
+    client.send(b"O")
+    client.expect(b"Define New Content-Type" if allowed
+                  else b"not allowed to set options")
+
+
 @pytest.mark.parametrize("length", [1, 198, 199, 200, 201, 470])
 def test_new_type(server, start_client, tmp_path, length):
     """The client saves a long command."""

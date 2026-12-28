@@ -275,9 +275,9 @@ def start_client(server, tmp_path):
     """Return a function that starts a client at the root menu.
 
     The client runs in tmp_path / "cwd".  You can give it arguments to go
-    before the host name, a terminal width (columns), environment variables,
-    the bytes for ~/.gopherrc, a size limit for files (filesize), and the text
-    to wait for if it isn't "Page: 1/1" (page).
+    before the host name, a terminal width (columns), environment variables
+    (None unsets one), the bytes for ~/.gopherrc, a size limit for files
+    (filesize), and the text to wait for if it isn't "Page: 1/1" (page).
     """
     clients = []
     cwd = tmp_path / "cwd"
@@ -293,6 +293,7 @@ def start_client(server, tmp_path):
                   if k not in ("TERM", "LINES", "COLUMNS")},
                # Without SHELL, the client refuses to set options
                "HOME": str(home), "SHELL": "/bin/sh", **env}
+        env = {k: v for k, v in env.items() if v is not None}
         client = Client([*args, "-p", "/", "127.0.0.1", str(server.port)],
                         str(cwd), env, columns, filesize=filesize)
         clients.append(client)

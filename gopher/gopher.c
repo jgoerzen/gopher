@@ -1684,7 +1684,8 @@ SetOptions(void)
       */
 #ifndef VMS
      restricted = (shell = getenv("SHELL")) == NULL
-	  || strcmp(shell+strlen(shell) - 3, "rsh") == 0;
+	  || (strlen(shell) >= 3
+	      && strcmp(shell+strlen(shell) - 3, "rsh") == 0);
      
 #endif
 
