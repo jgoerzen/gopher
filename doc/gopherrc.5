@@ -40,6 +40,8 @@ Quick pseudo grammar
 .nf
 map: <content type>,<display command>,<print command>
 SearchBolding: <yes|no>
+Charset: <character set>
+HostCharset: <host>[:<port>] <character set>
 Bookmarks:
 <bookmarks>
 
@@ -80,6 +82,27 @@ controls the clients display of search terms.  If the value is 'yes',
 then search words will be bolded.  Otherwise they'll be left alone.
 
 .TP 12
+.I Charset:
+.LP
+the character set of text from servers that isn't valid UTF-8, defaulting to
+ISO-8859-1.  The client takes ISO-8859-1 for windows-1252, which has
+the same letters and more punctuation.
+
+You can use any character set that your system's iconv(3) knows and that has
+one byte for each character, such as koi8-r or iso-8859-2.  Ones with more
+bytes, such as Shift_JIS, don't work.  On a system without iconv(3), such as
+OpenBSD, only iso-8859-1, windows-1252, and utf-8 do.
+
+.TP 12
+.I HostCharset:
+.LP
+the character set of one server.  The client uses it for the menus, documents,
+and forms of that server without looking for UTF-8, and sends search words and
+the answers of forms in it.  You can have any number of these lines.  A line
+with a port takes precedence over one without it, and an IPv6 address with a port needs
+brackets, such as [2001:db8::1]:70.
+
+.TP 12
 .I Bookmarks:
 .LP
 The bookmarks in .link format follow.  For more information on the
@@ -91,6 +114,9 @@ Sample gopherrc file:
   
  map: text/plain,builtin,lpr %s
  map: image/gif,xv %s,
+ Charset: iso-8859-2
+ HostCharset: gopher.example.com koi8-r
+ HostCharset: gopher.example.com:7070 utf-8
  Bookmarks:
  Type=1
  Name=Bookmark #1
@@ -107,4 +133,4 @@ Sample gopherrc file:
 
 .SH "SEE ALSO"
 .IR "Media Type Registration Procedure" ", March 1994, RFC 1590"
-.IR gopher(1), gopherd(8)
+.IR gopher(1), gopherd(8), iconv(3)

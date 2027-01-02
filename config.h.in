@@ -251,3 +251,27 @@
 
 /* Define if you have the termcap library (-ltermcap).  */
 #undef HAVE_LIBTERMCAP
+
+/* Define for a client with UTF-8 support.  */
+#undef GOPHER_UTF8
+
+/* Define if you have iconv_open().  */
+#undef HAVE_ICONV
+
+/* Define if you have the <iconv.h> header file.  */
+#undef HAVE_ICONV_H
+
+/* Define if you have the <langinfo.h> header file.  */
+#undef HAVE_LANGINFO_H
+
+/* Define if you have the <wchar.h> header file.  */
+#undef HAVE_WCHAR_H
+
+/* Define if you have the nl_langinfo function.  */
+#undef HAVE_NL_LANGINFO
+
+/* Define if you have the setlocale function.  */
+#undef HAVE_SETLOCALE
+
+/* Define if you have the wcwidth function.  */
+#undef HAVE_WCWIDTH

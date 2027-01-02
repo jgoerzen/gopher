@@ -46,7 +46,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Utilizzo: %s [-sSbDr] [-T type] [-p path] [-t title] [hostname port]+\n"
+9 "Utilizzo: %s [-sSbDru] [-T type] [-p path] [-t title] [hostname port]+\n"
 10 "     -s      modalita` sicurezza, utenti senza proprio codice d'accesso\n"
 11 "     -S      modalita` sicurezza, utenti con   proprio codice d'accesso\n"
 12 "     -p path Percorso d'accesso all'elemento iniziale\n"

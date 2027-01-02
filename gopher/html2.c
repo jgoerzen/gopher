@@ -106,7 +106,7 @@ do_html(GopherObj *ZeGopher)
 
      if (!RCdisplayCommand(GlobalRC, "text/html", "", HTMLcmd,
 			   sizeof(HTMLcmd)) ||
-         !strncasecmp(HTMLcmd, "- none -", 8) ||
+         !ASCIIncasecmp(HTMLcmd, "- none -", 8) ||
 	 HTMLcmd[0] == '\0') {
 	  CursesErrorMsg(Gtxt("Sorry, this client does not support HTML",47));
           return;
@@ -135,7 +135,7 @@ do_html(GopherObj *ZeGopher)
      Dialogmess[5] = Gtxt("the Internet Gopher Client.",46);
      Dialogmess[6] = NULL;
      
-     if (CURDialog(CursesScreen, GSgetTitle(ZeGopher), Dialogmess) <0)
+     if (CURDialog(CursesScreen, DisplayedTitle(ZeGopher), Dialogmess) <0)
 	  return;
       
      /* The URL is one argument.  Escape any quotes in it, since the command

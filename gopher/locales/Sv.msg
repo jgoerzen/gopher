@@ -33,7 +33,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Användning: %s [-sSbDr] [-T typ] [-p sökväg] [-t titel] [datorvärd port]+\n"
+9 "Användning: %s [-sSbDru] [-T typ] [-p sökväg] [-t titel] [datorvärd port]+\n"
 10 "     -s        Säkert läge, användare utan eget konto\n"
 11 "     -S        Säkert läge, användare med  eget konto\n"
 12 "     -p sökväg Sökväg till första objekt\n"

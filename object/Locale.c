@@ -54,6 +54,7 @@
 #include "DAarray.h"
 #include "STRstring.h"
 #include "BUFcopy.h"
+#include "CHRset.h"
 #include "fileio.h"
 #include <ctype.h>
 
@@ -78,6 +79,32 @@ GtxtArray     *GtxtMsgs	 = (GtxtArray *) NULL;
 #define GtxtCopy    STRcpyDA
 #define GtxtDestroy STRdestroyDA
 
+/*
+ * Put a message from a catalog in msg, in the character set of the locale.
+ * Our catalogs are in ISO-8859-1, but someone could have one in UTF-8.
+ */
+
+static void
+GtxtSet(String *msg, const char *text)
+{
+     const CHRset *set;
+     char         *utf8, *local;
+
+     if (CHRgetmode() == CHR_RAW) {
+	  STRset(msg, text);
+	  return;
+     }
+
+     set   = CHRisutf8(text, strlen(text), FALSE) ? CHRutf8 :
+	  CHRlookup("iso-8859-1");
+     utf8  = CHRtoutf8(text, set);
+     local = CHRtolocal(utf8);
+     STRset(msg, local);
+     free(local);
+     free(utf8);
+}
+
+
 /*************** Public interfaces ***************/
 
 const char *
@@ -95,8 +122,8 @@ Gtxt (const char *defaultString, int msgNumber)
 	  msgString = (String *) DAgetEntry(GtxtMsgs, msgNumber - 1);
 #ifndef NO_XPGCAT
 	  if (STRlen(msgString) == 0) {
-	       STRset(msgString,
-		      catgets(Gcatd, GTXT_SET, msgNumber, defaultString));
+	       GtxtSet(msgString,
+		       catgets(Gcatd, GTXT_SET, msgNumber, defaultString));
 	  }
 #endif
 	  if (STRget(msgString) != NULL)
@@ -179,8 +206,8 @@ Gtxtopen (const char *catname, int flags)
 			      if (DAgetNumitems(GtxtMsgs) < msgNumber) {
 				   DAgrow(GtxtMsgs, msgNumber);
 			      }
-			      STRset((String *) 
-				     DAgetEntry(GtxtMsgs, msgNumber - 1), cp);
+			      GtxtSet((String *)
+				      DAgetEntry(GtxtMsgs, msgNumber - 1), cp);
 			 }
 		    }
 	       }

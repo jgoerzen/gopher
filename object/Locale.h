@@ -35,7 +35,6 @@
 
 #  ifndef GINTERNATIONAL	/* Only use i18n routines if we're sure */
 #    define Gtxtlocale(a,b)
-#    define setlocale(a,b)
 #    define Gtxtopen(a,b)
 #    define Gtxt(a,b)	    a
 #  else

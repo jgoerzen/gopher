@@ -3,7 +3,7 @@
 gopher \- connect to gopher document server
 .SH SYNOPSIS
 .B gopher
-.RI [ -sSbDr ]
+.RI [ -sSbDru ]
 .RI [ "-t title" ]
 .RI [ "-p path" ]
 .RI [ "-T type" ]
@@ -40,6 +40,10 @@ server doesn't answer or has no menu, the client tries the next one.
 .TP
 -b
 starts the client on the bookmark page.
+.TP
+-u
+shows text in UTF-8, even if your locale says something else.  Use this if
+you have a terminal that shows UTF-8, but the client gives you question marks.
 .PP
 The next few options are for more advanced users who want to start at
 a location other than the default, or to set up special aliases or
@@ -204,6 +208,46 @@ key in the client.
 .PP
 See the manual page for gopherrc for more information about these
 options. 
+
+.SH CHARACTER SETS
+Gopher servers don't say which character set their text is in.  gopher assumes
+that text that is valid UTF-8 is exactly that, and anything else is ISO-8859-1,
+which most of the older servers used.  gopher converts what it shows to the
+character set of your locale, which comes from the environment variables LC_ALL,
+LC_CTYPE, and LANG.  Files that you save always have the bytes that the server
+sent, but their names, and the lists of items that you save with
+.BR S ,
+are in the character set of your locale.
+.PP
+If text shows up with the wrong letters, the server uses another character
+set.  You can set one for a server with a HostCharset line in the .gopherrc
+file, and one for all text that isn't UTF-8 with the
+.B O
+key.  See gopherrc(5) for more details.
+.PP
+If your locale doesn't have a character, you get a similar one in ASCII, such
+as a plain quote, or a question mark.  When set to the C locale, this includes
+everything that isn't ASCII.  For a UTF-8 terminal,
+set LANG to a locale with UTF-8, such as en_US.UTF-8, or use the
+.I -u
+option:
+.IP
+gopher -u gopher.example.com
+.PP
+Search words and the answers of a form go to the server in UTF-8, or in the
+character set from .gopherrc.  If the selected character set doesn't have a character that you
+typed, the client shows an error and sends nothing.  The path from
+.IR -p ,
+from a URL, or from the
+.B o
+key goes out as you typed it, except that the
+.B o
+key uses the character set from a HostCharset line.
+.PP
+If gopher was built without UTF-8 support, such as for a system that lacks
+a curses library with wide characters, it sends the bytes from the server to your
+terminal as they are.  In a static client for Linux with musl, every locale but
+C counts as one with UTF-8.
 
 .SH ENVIRONMENT VARIABLES
 The client also checks for environment variables for its configuration

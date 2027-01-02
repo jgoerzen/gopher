@@ -26,7 +26,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Usage: %s [-sSbDr] [-T type] [-p path] [-t title] [hostname port]+\n"
+9 "Usage: %s [-sSbDru] [-T type] [-p path] [-t title] [hostname port]+\n"
 10 "     -s      secure mode, users without own account\n"
 11 "     -S      secure mode, users with own account\n"
 12 "     -p path specify path to initial item\n"
@@ -323,3 +323,14 @@ $
 241 "Cannot send, message too small..."
 242 "Upload complete. %d total bytes, %d bytes/sec\n"
 
+$ 
+$ Help for the command line
+$ 
+243 "     -u      The terminal uses UTF-8\n"
+
+$ 
+$ Character sets
+$ 
+244 "Character set for text that isn't UTF-8"
+245 "Sorry, we don't support that character set"
+246 "Sorry, the server's character set doesn't have some of these characters"

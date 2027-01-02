@@ -398,6 +398,55 @@ twirl(void)
 
 
 /*
+ * Get the character set of the server of an item, or NULL if gopherrc doesn't
+ * have one.  It's for everything but the title, which comes from the menu.
+ */
+
+const CHRset *
+HostCharset(GopherObj *gs)
+{
+     return(RCgetHostset(GlobalRC, GSgetHost(gs), GSgetPort(gs)));
+}
+
+
+/*
+ * Convert what the user typed to the character set of the server of an item.
+ * Without one in gopherrc, that's UTF-8.  The caller frees the result.
+ *
+ * If that isn't possible, this shows an error and returns NULL.  Don't send
+ * anything then.
+ */
+
+char *
+ServerText(const char *typed, GopherObj *gs)
+{
+     char *text = CHRtoserver(typed, HostCharset(gs));
+
+     if (text == NULL)
+	  CursesErrorMsg(Gtxt("Sorry, the server's character set doesn't have some of these characters",246));
+     return(text);
+}
+
+
+/*
+ * Get the title of an item for display, for the functions that draw dialogs.
+ * It's an empty string if there's no title.
+ *
+ * Don't free the result.  The next call does.
+ */
+
+const char *
+DisplayedTitle(GopherObj *gs)
+{
+     static char *title = NULL;
+
+     free(title);
+     title = CHRtodisplay(GSgetTitle(gs), GSgetCharset(gs));
+     return(title);
+}
+
+
+/*
 ** This procedure sends a file through the mail.
 */
 
@@ -405,12 +454,12 @@ void
 GSmail(GopherObj *gs)
 {
      char        *Filename = GSgetLocalFile(gs);
-     const char  *Realname = GSgetTitle(gs);
+     const char  *Realname = DisplayedTitle(gs);
 
      static char *SaveName = NULL;
      char        *cp;
      char        *command;
-     size_t       size;
+     size_t       size, len;
      FileIO      *infile, *mailit;
      char         buf[512];
      char         subject[71];
@@ -420,7 +469,7 @@ GSmail(GopherObj *gs)
      boolean      fits;
 #endif
 
-     if (Realname == NULL)
+     if (*Realname == '\0')
 	  Realname = Gtxt("Gopher File",91);
 
      /* Offer the last address */
@@ -462,8 +511,16 @@ GSmail(GopherObj *gs)
      
 
      /* A newline in the title would start another header line */
-     (void) BUFcopy(subject, sizeof(subject), Realname);
-     subject[strcspn(subject, "\r\n")] = '\0';
+     cp = CHRtolocal(Realname);
+     cp[strcspn(cp, "\r\n")] = '\0';
+     for (size = 0; cp[size] != '\0'; size += len) {
+	  len = CHRcharlen(cp + size);
+	  if (size + len >= sizeof(subject))
+	       break;
+     }
+     cp[size] = '\0';
+     (void) BUFcopy(subject, sizeof(subject), cp);
+     free(cp);
 
      Draw_Status(Gtxt("Mailing File...",106));
      refresh();
@@ -604,10 +661,10 @@ Choose_View(GopherObj *gs)
 		    if (default_choice < 0) {
 			 char *lang = VIgetLang(thisView);
 			 int langMatch = lang != NULL &&
-			      strcasecmp(lang, default_lang) == 0;
+			      ASCIIcasecmp(lang, default_lang) == 0;
 			 char *type = VIgetType(thisView);
 			 int viewMatch = type != NULL &&
-			      strcasecmp(type, "text/plain") == 0;
+			      ASCIIcasecmp(type, "text/plain") == 0;
 
 			 if (langMatch && viewMatch)
 			      default_choice = viewno;
@@ -629,7 +686,7 @@ Choose_View(GopherObj *gs)
 			 default_choice = 0;
 	       }
 
-	       choice = CURChoice(CursesScreen, GSgetTitle(gs),
+	       choice = CURChoice(CursesScreen, DisplayedTitle(gs),
 				  (const char *const *) choices,
 				  Gtxt("Choose a document type",73),
 				  default_choice);
@@ -707,7 +764,7 @@ REQitemnew(void)
      temp = (Requestitem*) STRalloc(NULL, sizeof(Requestitem));
 
      if ((temp->stowage = CURinputline("")) == NULL)
-	  temp->stowage = STRalloc(NULL, (size_t) COLS + 2);
+	  temp->stowage = STRalloc(NULL, CURinputsize());
      temp->stowage[0] = '\0';
      temp->choices = NULL;
      temp->prompt = NULL;
@@ -773,6 +830,50 @@ AskChoices(const char *text)
 }
 
 /*
+ * Get the default answer from the server in the character set of the locale,
+ * and cut it at a screen line.  The caller frees the result.
+ */
+
+static char *
+AskDefault(const char *defaultval, const CHRset *set)
+{
+     char *display = CHRtodisplay(defaultval, set);
+     char *local;
+
+     display[CHRfit(display, CHRutf8, 0, COLS - 1, NULL)] = '\0';
+     local = CHRtolocal(display);
+     free(display);
+     return(local);
+}
+
+/*
+ * Get what we send for an answer that the user typed.  If it's still the
+ * default from the server, send what the server sent, since we might not be
+ * able to convert it back.  Returns NULL after an error.
+ */
+
+static char *
+AskAnswer(const char *typed, const char *defaultval, GopherObj *gs)
+{
+     char    *local, *display;
+     boolean same;
+
+     if (*defaultval != '\0') {
+	  local   = AskDefault(defaultval, HostCharset(gs));
+	  display = CHRtodisplay(defaultval, HostCharset(gs));
+	  /* Don't send more than what was on the screen */
+	  same = strcmp(typed, local) == 0 &&
+	       display[CHRfit(display, CHRutf8, 0, COLS - 1, NULL)] == '\0';
+	  free(display);
+	  free(local);
+	  if (same)
+	       return(STRdupl(defaultval));
+     }
+     return(ServerText(typed, gs));
+}
+
+
+/*
  * Crude implementation of the ASK block stuff.
  */
 
@@ -785,8 +886,12 @@ AskBlock(GopherObj *gs)
      char **asktypes;
      char **responses = NULL;
      String *askline;
-     char *defaultval;
+     char *defaultval, *cp;
      char *prompt, **choices;
+     char ***sent;		/* The choices, or the default answer, as the
+				   server sent them */
+     boolean failed = FALSE;
+     const CHRset *set = HostCharset(gs);
      int i;
 
      GSgetginfo(gs, TRUE);
@@ -798,7 +903,7 @@ AskBlock(GopherObj *gs)
 
      /** Find out how many ASKL items we have... **/
      for (Asknum=0; Asknum < BLgetNumLines(bl); Asknum++) {
-	  if (strncasecmp(BLgetLine(bl, Asknum), "AskL:", 5) == 0)
+	  if (ASCIIncasecmp(BLgetLine(bl, Asknum), "AskL:", 5) == 0)
 	       AskLs++;
      }
 
@@ -810,15 +915,19 @@ AskBlock(GopherObj *gs)
      asktypes = (char **) STRalloc(NULL, sizeof(char*) *
 				   ((size_t) BLgetNumLines(bl) +
 				    (size_t) AskLs * 10 + 1));
+     sent = (char ***) STRalloc(NULL, sizeof(char **) *
+				((size_t) BLgetNumLines(bl) +
+				 (size_t) AskLs * 10 + 1));
      askline = STRnew();
 
      reqnum = 0;
 
      for (Asknum=0; Asknum <BLgetNumLines(bl); Asknum++, reqnum++) {
-	  char *askprompt, *asktype, *cp, *line;
+	  char *askprompt, *asktype, *line;
 
 	  STRset(askline, BLgetLine(bl, Asknum));
 	  items[reqnum] = REQitemnew();
+	  sent[reqnum] = NULL;
 
 	  line = STRget(askline);
 
@@ -848,19 +957,24 @@ AskBlock(GopherObj *gs)
 	  } else
 	       defaultval = NULL;
 
-	  prompt = STRdupl(askprompt);
+	  prompt = CHRtodisplay(askprompt, set);
 	  items[reqnum]->prompt = prompt;
 
-	  if (strncasecmp(asktype, "Note:", 5) == 0)
+	  if (ASCIIncasecmp(asktype, "Note:", 5) == 0)
 	       items[reqnum]->thing = CUR_LABEL;
-	  else if (strncasecmp(asktype, "Choose:", 7) == 0) {
+	  else if (ASCIIncasecmp(asktype, "Choose:", 7) == 0) {
 	       items[reqnum]->thing = CUR_CHOICE;
 	       items[reqnum]->chooseitem = 0;
-	       items[reqnum]->choices = (const char *const *)
-		    AskChoices(defaultval);
+	       sent[reqnum] = AskChoices(defaultval);
+	       choices = AskChoices(defaultval);
+	       for (i = 0; choices[i] != NULL; i++) {
+		    free(choices[i]);
+		    choices[i] = CHRtodisplay(sent[reqnum][i], set);
+	       }
+	       items[reqnum]->choices = (const char *const *) choices;
 	       defaultval = NULL;
 	  }
-	  else if (strncasecmp(asktype, "Select:", 7) == 0) {
+	  else if (ASCIIncasecmp(asktype, "Select:", 7) == 0) {
 	       items[reqnum]->thing = CUR_CHOICE;
 	       items[reqnum]->chooseitem = 0;
 	       choices = (char **) STRalloc(NULL, sizeof(char *) * 3);
@@ -878,11 +992,11 @@ AskBlock(GopherObj *gs)
 	       choices[2] = NULL;
 	       items[reqnum]->choices = (const char *const *) choices;
 	  }
-	  else if (strncasecmp(asktype, "AskP:", 5)==0)
+	  else if (ASCIIncasecmp(asktype, "AskP:", 5)==0)
 	       items[reqnum]->thing = CUR_PASSWD;
-	  else if (strncasecmp(asktype, "Choosef:", 8) == 0)
+	  else if (ASCIIncasecmp(asktype, "Choosef:", 8) == 0)
 	       items[reqnum]->thing = CUR_FNAME;
-	  else if (strncasecmp(asktype, "AskL:", 5)==0){
+	  else if (ASCIIncasecmp(asktype, "AskL:", 5)==0){
 	       int x;
 
 	       items[reqnum]->thing = CUR_LABEL;
@@ -895,6 +1009,7 @@ AskBlock(GopherObj *gs)
 		    items[reqnum]->prompt = STRdupl("");
 		    items[reqnum]->thing = CUR_ASKL;
 		    asktypes[reqnum] = NULL;
+		    sent[reqnum] = NULL;
 	       }
 
 	  } 
@@ -902,20 +1017,28 @@ AskBlock(GopherObj *gs)
 	       items[reqnum]->thing = CUR_PROMPT;
 
 	  /* The user can see and change the default answer. */
-	  (void) BUFcopy(items[reqnum]->stowage, (size_t) COLS, defaultval);
+	  cp = AskDefault(defaultval, set);
+	  (void) BUFcopy(items[reqnum]->stowage, CURinputsize(), cp);
+	  free(cp);
+	  if (items[reqnum]->thing == CUR_PROMPT ||
+	      items[reqnum]->thing == CUR_PASSWD) {
+	       sent[reqnum] = (char **) STRalloc(NULL, sizeof(char *) * 2);
+	       sent[reqnum][0] = STRdupl(defaultval == NULL ? "" : defaultval);
+	       sent[reqnum][1] = NULL;
+	  }
      }
      STRdestroy(askline);
      
      items[reqnum] = NULL;
      
-     if (!CURrequester(CursesScreen, GSgetTitle(gs), items)) {
+     if (!CURrequester(CursesScreen, DisplayedTitle(gs), items)) {
 	  int respnum = 0;
 
 	  responses = (char**) STRalloc(NULL, sizeof(char*) *
 					((size_t) reqnum + 10));
 
-	  for (i=0; i <reqnum; i++) {
-	       if (asktypes[i] && strcasecmp(asktypes[i], "AskL:")==0) {
+	  for (i=0; i <reqnum && !failed; i++) {
+	       if (asktypes[i] && ASCIIcasecmp(asktypes[i], "AskL:")==0) {
 		    int alnum, extra;
 		    char numlinestr[16];
 
@@ -931,26 +1054,39 @@ AskBlock(GopherObj *gs)
 		    responses[respnum++] = STRdupl(numlinestr);
 
 		    extra = 10 - alnum;
-		    while (alnum) {
-			 responses[respnum++] = STRdupl(items[++i]->stowage);
+		    while (alnum && !failed) {
+			 cp = AskAnswer(items[++i]->stowage, "", gs);
+			 failed = (cp == NULL);
+			 responses[respnum++] = cp;
 			 alnum--;
 		    }
 		    i += extra;
 
-	       } else if (asktypes[i] && strcasecmp(asktypes[i], "Select:")==0) {
+	       } else if (asktypes[i] &&
+			  ASCIIcasecmp(asktypes[i], "Select:")==0) {
 		    if (items[i]->chooseitem == 0)
 			 responses[respnum++] = STRdupl("0");
 		    else
 			 responses[respnum++] = STRdupl("1");
 
 	       } else if (items[i]->thing == CUR_CHOICE) {
-		    responses[respnum++] = STRdupl(items[i]->choices[items[i]->chooseitem]);
+		    responses[respnum++] = STRdupl(sent[i][items[i]->chooseitem]);
 	       }
 	       else if (items[i]->thing == CUR_PROMPT ||
-			  items[i]->thing == CUR_PASSWD)
-		    responses[respnum++] = STRdupl(items[i]->stowage);
+			  items[i]->thing == CUR_PASSWD) {
+		    cp = AskAnswer(items[i]->stowage, sent[i][0], gs);
+		    failed = (cp == NULL);
+		    responses[respnum++] = cp;
+	       }
 	  }
 	  responses[respnum++] = NULL;
+
+	  if (failed) {
+	       for (i = 0; responses[i] != NULL; i++)
+		    free(responses[i]);
+	       free(responses);
+	       responses = NULL;
+	  }
      }
      /*** Free memory ***/
      for (i=0; i<reqnum; i++) {
@@ -959,7 +1095,14 @@ AskBlock(GopherObj *gs)
 	  items[i] = NULL;
 	  if (asktypes[i]!=NULL)
 	       free(asktypes[i]);
+	  if (sent[i] != NULL) {
+	       for (choices = sent[i]; *choices != NULL; choices++)
+		    free(*choices);
+	       free(sent[i]);
+	  }
      }
+
+     free(sent);
 
      free(items);
      free(asktypes);
@@ -1357,13 +1500,45 @@ VMSfile(char *fname)
 
 
 /*
+ * Convert a title or a selector from a server to the character set of the
+ * locale, for the name of a file.  The set is NULL if we have to guess.  The
+ * caller frees the result.
+ */
+
+char *
+LocalName(const char *text, const CHRset *set)
+{
+     char          *display = CHRtodisplay(text, set);
+     char          *local, *to;
+     const char    *cp, *next;
+     unsigned long c;
+
+     /* Nobody wants to type what we show for bytes that aren't text */
+     if (CHRgetmode() != CHR_RAW) {
+	  for (cp = display, to = display; *cp != '\0'; cp = next) {
+	       next = cp;
+	       c = CHRnext(&next);
+	       to += CHRencode(c == 0xFFFD ? '_' : c, to);
+	  }
+	  *to = '\0';
+     }
+
+     local = CHRtolocal(display);
+     free(display);
+     return(local);
+}
+
+
+/*
  * This function makes a nice UNIX filename
  */
 
 void
 UNIXfile(char *fname)
 {
-     char *cp;
+     char   *cp;
+     size_t size;
+     int    i;
 
      for (cp = fname; *cp != '\0'; cp++) {
 	  switch (*cp) {
@@ -1392,13 +1567,20 @@ UNIXfile(char *fname)
 	       *cp = '_';
 	       break;
 
-
+	  default:
+	       if ((*cp > '\0' && *cp < ' ') || *cp == '\177')
+		    *cp = '_';
 	  }
      }
 
-     if (strlen(fname) >50) {
-	  fname[50] = '\0';
+     /* Keep 50 characters, which can have more bytes.  A file name can't have
+	more than 255, and other programs might add to it. */
+     for (i = 0, cp = fname; i < 50 && *cp != '\0'; i++, cp += size) {
+	  size = CHRcharlen(cp);
+	  if ((size_t) (cp - fname) + size > 200)
+	       break;
      }
+     *cp = '\0';
 
      /*** Don't allow '-' or '.' as first character of filename ***/
      if (fname[0] == '-' || fname[0] == '.')
@@ -1418,28 +1600,28 @@ static boolean
 Save_askname(const char *title, const char *prompt, boolean usetitle,
 	     String *name)
 {
-     char    Title[128];
+     char    *display, *local;
      char    *answer;
-     size_t  size;
      int     result;
 
-     snprintf(Title, sizeof(Title), "%s", (title == NULL) ? "" : title);
-
      /*** CURGetOneOption() takes up to a screen line of text ***/
-     size = max((size_t) COLS, sizeof(Title)) + 1;
-     if ((answer = (char *) malloc(size)) == NULL) {
+     local  = LocalName(usetitle ? title : "", NULL);
+     answer = CURinputline(local);
+     free(local);
+     if (answer == NULL) {
 	  CursesErrorMsg("Out of memory");
 	  return(FALSE);
      }
 
-     snprintf(answer, size, "%s", usetitle ? Title : "");
 #ifdef VMS
      VMSfile(answer);
 #else
      UNIXfile(answer);
 #endif
 
-     result = CURGetOneOption(CursesScreen, Title, prompt, answer);
+     display = CHRtodisplay(title, NULL);
+     result  = CURGetOneOption(CursesScreen, display, prompt, answer);
+     free(display);
      if (result >= 0)
 	  STRset(name, answer);
 
@@ -1760,7 +1942,7 @@ Save_file(GopherObj *gs, char *saveto, const char *view)
      name = STRnew();
      if (saveto != NULL)
 	  STRset(name, saveto);
-     else if (!Save_askname(GSgetTitle(gs), Gtxt("Save in file:",136),
+     else if (!Save_askname(DisplayedTitle(gs), Gtxt("Save in file:",136),
 			    TRUE, name)) {
 	  STRdestroy(name);
 	  return;
@@ -1790,7 +1972,7 @@ static void
 Save_listto(GopherDirObj *gd, const char *saveto, boolean piped)
 {
      String  *title;
-     char    *cp, *text, *tmpname;
+     char    *cp, *text, *tmpname, *display;
      int     numitems, j;
      boolean ok;
      FILE    *f;
@@ -1803,8 +1985,11 @@ Save_listto(GopherDirObj *gd, const char *saveto, boolean piped)
      /*** if present, on the next line.              ***/
      title = STRnew();
      STRset(title, "  ");
-     if (GDgetTitle(gd) != NULL)
-	  STRcat(title, GDgetTitle(gd));
+     display = CHRtodisplay(GDgetTitle(gd), NULL);
+     text    = CHRtolocal(display);
+     STRcat(title, text);
+     free(text);
+     free(display);
      /* title has at least two spaces, so text is never NULL */
      text = STRget(title);
      if (Searchstring != NULL) {
@@ -1819,8 +2004,9 @@ Save_listto(GopherDirObj *gd, const char *saveto, boolean piped)
      /*** Write the Items ***/
      numitems = GDgetNumitems(gd);
      for (j = 0; j < numitems && ok; j++) {
-	  cp = GSgetTitle(GDgetEntry(gd, j));
-	  ok = fprintf(f, "%s\n", (cp == NULL) ? "" : cp) >= 0;
+	  cp = CHRtolocal(DisplayedTitle(GDgetEntry(gd, j)));
+	  ok = fprintf(f, "%s\n", cp) >= 0;
+	  free(cp);
 	  twirl();
      }
      if (!ok)
@@ -1925,7 +2111,7 @@ GSdisplay(GopherObj *gs)
 
 
 #ifdef VMS
-     if (strncasecmp("TPU",command,3) == 0) {
+     if (ASCIIncasecmp("TPU",command,3) == 0) {
 	  
 	  CURexit(CursesScreen);
 
@@ -1957,15 +2143,15 @@ GSdisplay(GopherObj *gs)
 	  }
      } else
 #endif
-     if (strncasecmp(command, "builtin-upload", 14) == 0) {
+     if (ASCIIncasecmp(command, "builtin-upload", 14) == 0) {
 	  BuiltinUploadfile();
 	  return;
      }
-     else if (strncasecmp(command, "builtin-download", 14) == 0) {
+     else if (ASCIIncasecmp(command, "builtin-download", 14) == 0) {
 	  BuiltinDownload(getenv("HOME"));
 	  return;
      }
-     else if (strncasecmp(command, "builtin", 7) == 0) {
+     else if (ASCIIncasecmp(command, "builtin", 7) == 0) {
 	  PagerBuiltin(CursesScreen, gs);
 	  return;
      }

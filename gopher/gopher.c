@@ -505,6 +505,11 @@ static	CursesObj	*LangScreen = NULL;
 #include "Malloc.h"
 #include "patchlevel.h"
 
+#ifdef GOPHER_UTF8
+#include <langinfo.h>
+#include <locale.h>
+#endif
+
 #ifndef HAVE_UNISTD_H
 extern char *optarg;
 extern int optind;
@@ -621,7 +626,7 @@ do_tel_3270(GopherStruct *ZeGopher)
 	  args[0] = portarg;
      }
 
-     if (CURDialog(CursesScreen, GSgetTitle(ZeGopher), Dialogmess) <0)
+     if (CURDialog(CursesScreen, DisplayedTitle(ZeGopher), Dialogmess) <0)
 	  return;
 
      CURexit(CursesScreen);
@@ -1063,7 +1068,7 @@ do_index(GopherObj *ZeGopher)
      response[0] = inputline;
      response[1] = NULL;
 
-     if (CURRequest(CursesScreen, GSgetTitle(ZeGopher),prompt, response) == -1 )
+     if (CURRequest(CursesScreen, DisplayedTitle(ZeGopher),prompt, response) == -1 )
 	  return(NULL);
 
      if (*inputline == '\0')
@@ -1099,7 +1104,7 @@ do_sound(GopherStruct *ZeGopher)
 	       command++;
 	  command = skip_whitespace(command);
      }
-     if (*command == '\0' || strncasecmp(command, "- none -", 8) == 0) {
+     if (*command == '\0' || ASCIIncasecmp(command, "- none -", 8) == 0) {
 	  CursesErrorMsg(
 	       Gtxt("Sorry, this machine doesn't support sounds",159));
 	  return;
@@ -1229,7 +1234,7 @@ showfile(GopherObj *ZeGopher)
 
      if (!RCdisplayCommand(GlobalRC, view, "", inputline,
 			   sizeof(inputline)) ||
-         !strncasecmp(inputline, "- none -", 8) ||
+         !ASCIIncasecmp(inputline, "- none -", 8) ||
 	 inputline[0] == '\0') {
           CursesErrorMsg(Gtxt("No display command is mapped to this view!",113));
 	  return;
@@ -1242,7 +1247,7 @@ showfile(GopherObj *ZeGopher)
 	  /*** We need to retrieve the file ***/
 
 #ifndef VMS
-	  if (strncasecmp(inputline, "builtin", 7) != 0 &&
+	  if (ASCIIncasecmp(inputline, "builtin", 7) != 0 &&
 	      CutAmpersand(inputline)) {
 	       showbackground(ZeGopher, view, inputline);
 	       return;
@@ -1635,6 +1640,25 @@ SetApplication(const char *view, const char *display, const char *print)
 
 
 /*
+ * Use the character set that the user typed, unless we don't support it
+ */
+
+static void
+SetCharsetOption(const char *name)
+{
+     char *old = STRdupl(RCgetCharset(GlobalRC) == NULL ? "" :
+			 RCgetCharset(GlobalRC));
+
+     if (strcmp(name, old) != 0 && !RCsetCharset(GlobalRC, name)) {
+	  CursesErrorMsg(Gtxt("Sorry, we don't support that character set",245));
+	  (void) RCsetCharset(GlobalRC, old);
+     }
+     free(old);
+}
+
+
+
+/*
  * This stuff will set the options in a nice way...
  */
 
@@ -1707,9 +1731,10 @@ SetOptions(void)
      {
 	  /** General Options **/
 	  
-	  Requestitem *items[3];
+	  Requestitem *items[4];
 	  Requestitem bold;
 	  Requestitem printer;
+	  Requestitem charset;
 	  
 	  bold.prompt  = Gtxt("Bold Search words in Builtin Pager",66);
 	  bold.thing   = CUR_CHOICE;
@@ -1726,11 +1751,26 @@ SetOptions(void)
 	  items[1] = &printer;
 	  items[2] = NULL;
 
+	  charset.stowage = NULL;
+	  if (CHRgetmode() != CHR_RAW) {
+	       charset.prompt  = Gtxt("Character set for text that isn't UTF-8",
+				      244);
+	       charset.thing   = CUR_PROMPT;
+	       charset.stowage = CURinputline(RCgetCharset(GlobalRC));
+	       if (charset.stowage == NULL)
+		    perror("Out of memory"), CleanupandExit(-1);
+	       items[2] = &charset;
+	       items[3] = NULL;
+	  }
+
 	  if (CURrequester(CursesScreen, Gtxt("General Options",30), items)==0) {
 	       RCsetSearchBolding(GlobalRC, items[0]->chooseitem);
 	       RCsetANSIprinter(GlobalRC,  items[1]->chooseitem);
 	       ChangedDefs = TRUE;
+	       if (charset.stowage != NULL)
+		    SetCharsetOption(charset.stowage);
 	  }
+	  free(charset.stowage);
 
 	  break;
      }
@@ -1827,43 +1867,116 @@ SetOptions(void)
 
 
 /*
+ * Set a title to a message of ours or to something that the user typed.  Those
+ * are in the character set of the locale, and a title without a character set
+ * can be in UTF-8.
+ */
+
+static void
+SetLocalTitle(String *title, const char *text)
+{
+     char *utf8 = CHRlocaltodisplay(text);
+
+     STRset(title, utf8);
+     free(utf8);
+}
+
+
+/*
+ * Load a menu with a selector that the user typed.  Without a character set for
+ * the server, the selector goes out as it is.
+ */
+
+static void
+LoadTypedPath(GopherObj *gs, const char *typed)
+{
+     char *path = NULL;
+
+     if (HostCharset(gs) != NULL) {
+	  if ((path = ServerText(typed, gs)) == NULL)
+	       return;
+	  typed = path;
+     }
+     GSsetPath(gs, typed);
+     free(path);
+     Load_Dir(gs);
+}
+
+
+/*
  * Ask for the name of a bookmark, offering the start of title, and set the
- * title of gs to the answer.
+ * title of gs to the answer.  The title we get is in UTF-8.
  *
  * Returns FALSE if the user cancels or enters an empty name.
  */
 
 static boolean
-NameBookmark(GopherObj *gs, char *title)
+NameBookmark(GopherObj *gs, const char *title)
 {
-     char    Title[256];
-     char    *name;
-     size_t  size;
+     char    *display = CHRtodisplay(title, NULL);
+     char    *local   = CHRtolocal(display);
+     char    *name, *utf8;
      boolean result = FALSE;
 
-     snprintf(Title, sizeof(Title), "%s", (title == NULL) ? "" : title);
-
      /*** CURGetOneOption() takes up to a screen line of text ***/
-     size = max((size_t) COLS, sizeof(Title)) + 1;
-     if ((name = (char *) malloc(size)) == NULL) {
+     if ((name = CURinputline(local)) == NULL) {
+	  free(local);
+	  free(display);
 	  CursesErrorMsg("Out of memory");
 	  return(FALSE);
      }
-     snprintf(name, size, "%s", Title);
 
-     if (CURGetOneOption(CursesScreen, Title,
+     if (CURGetOneOption(CursesScreen, display,
 			 Gtxt("Name for this bookmark:",109), name) == 0
 	 && *name != '\0') {
-	  GSsetTitle(gs, name);
+	  /* Keep the original if the locale doesn't have all of its characters
+	     and the user didn't change it */
+	  utf8 = CHRtoserver(local, CHRutf8);
+	  if (strcmp(name, local) == 0 && utf8 != NULL && title != NULL &&
+	      strcmp(utf8, title) != 0)
+	       GSsetTitle(gs, title);
+	  else
+	       GSsetTitle(gs, name);
+	  GSsetCharset(gs, NULL);
+	  free(utf8);
 	  result = TRUE;
      }
 
      free(name);
+     free(local);
+     free(display);
      return(result);
 }
 
 
 static char *search_string = NULL;
+
+/*
+ * Use the character set of the locale, or if utf8 is TRUE, use UTF-8 even if
+ * the locale has another one.
+ *
+ * Returns FALSE if we need a UTF-8 locale and there isn't one.
+ */
+
+static boolean
+SetCharset(boolean utf8)
+{
+#ifdef GOPHER_UTF8
+     static const char *const names[] = {
+	  "C.UTF-8", "C.utf8", "en_US.UTF-8", NULL
+     };
+     int i;
+
+     (void) setlocale(LC_CTYPE, "");
+     CHRinit(nl_langinfo(CODESET), TRUE);
+
+     for (i = 0; utf8 && CHRgetmode() != CHR_UTF8 && names[i] != NULL; i++)
+	  if (setlocale(LC_CTYPE, names[i]) != NULL)
+	       CHRinit(nl_langinfo(CODESET), TRUE);
+#endif
+     return(!utf8 || CHRgetmode() == CHR_UTF8);
+}
+
 
 int
 main(int argc, char **argv)
@@ -1885,11 +1998,11 @@ main(int argc, char **argv)
 
      /*** Initialize international languages ***/
      Gtxtlocale(LC_ALL, "");
-
+     (void) SetCharset(FALSE);
 
 #if defined(GINTERNATIONAL) && !defined(VMS)
 
-#ifdef LC_CTYPE
+#if defined(LC_CTYPE) && !defined(GOPHER_UTF8)
      Gtxtlocale(LC_CTYPE, "iso_8859_1");
 #endif
 
@@ -1926,7 +2039,7 @@ main(int argc, char **argv)
      sTmp[0] = '\0';
 
 
-     while ((c = getopt(argc, argv, "DsSbrp:t:T:i:")) != -1)
+     while ((c = getopt(argc, argv, "DsSbrup:t:T:i:")) != -1)
 	  switch (c) {
 	  case 's':
 	       SecureMode = TRUE;
@@ -1964,6 +2077,18 @@ main(int argc, char **argv)
 	  case 'r':
 	       RemoteUser = TRUE;
 	       break;
+	  case 'u':
+	       if (!SetCharset(TRUE)) {
+#ifdef GOPHER_UTF8
+		    fprintf(stderr, "%s: there is no UTF-8 locale for -u\n",
+			    argv[0]);
+#else
+		    fprintf(stderr, "%s: this client was built without UTF-8 "
+			    "support\n", argv[0]);
+#endif
+		    CleanupandExit(1);
+	       }
+	       break;
 	  case 'b':
 	       Bkmarksfirst = TRUE;
 	       break;
@@ -1974,7 +2099,7 @@ main(int argc, char **argv)
 
      if (errflag) {
 	  
-	  fprintf(stderr, Gtxt("Usage: %s [-sSbDr] [-T type] [-p path] [-t title] [hostname port]+\n",9), argv[0]);
+	  fprintf(stderr, Gtxt("Usage: %s [-sSbDru] [-T type] [-p path] [-t title] [hostname port]+\n",9), argv[0]);
 	  fputs(Gtxt("     -s      secure mode, users without own "
 		     "account\n",10), stderr);
 	  fputs(Gtxt("     -S      secure mode, users with own account\n",11),
@@ -1986,6 +2111,7 @@ main(int argc, char **argv)
 	  fputs(Gtxt("     -b      Bookmarks first\n",15), stderr);
 	  fputs(Gtxt("     -r      Remote user\n",16), stderr);
 	  fputs(Gtxt("     -D      Debug mode\n",17), stderr);
+	  fputs(Gtxt("     -u      The terminal uses UTF-8\n",243), stderr);
 	  CleanupandExit(-1);
      }
 
@@ -2028,8 +2154,9 @@ main(int argc, char **argv)
 	  (void) BUFprintf(sTmp, sizeof(sTmp),
 		      Gtxt("Home Gopher server: %.59s",97),
 		  GSgetHost(RootGopher));
-	  GSsetTitle(RootGopher, sTmp);
-     }
+	  SetLocalTitle(RootGopher->Title, sTmp);
+     } else
+	  SetLocalTitle(RootGopher->Title, GSgetTitle(RootGopher));
 
      /*** Set up global variables, etc. ***/
 
@@ -2091,7 +2218,7 @@ main(int argc, char **argv)
 		    (void) BUFprintf(sTmp, sizeof(sTmp),
 				Gtxt("Home Gopher server: %.59s",97),
 				GSgetHost(RootGopher));
-		    GSsetTitle(RootGopher, sTmp);
+		    SetLocalTitle(RootGopher->Title, sTmp);
 	       }
 	       /* process_request() clears this when it uses it */
 	       search_string = firstsearch;
@@ -2138,8 +2265,8 @@ main(int argc, char **argv)
 		    (void) BUFprintf(sTmp, sizeof(sTmp),
 				Gtxt("Home Gopher server: %.59s",97),
 						    GSgetHost(RootGopher));
-		    GDsetTitle(OldDirs[0], sTmp);
-		    GSsetTitle(RootGopher, sTmp);
+		    SetLocalTitle(OldDirs[0]->Title, sTmp);
+		    SetLocalTitle(RootGopher->Title, sTmp);
 		    Garbled = TRUE;
 		    goto Backup_Resetlocale;
 	       }		    
@@ -2252,12 +2379,10 @@ main(int argc, char **argv)
 		   && *responses[0]!='\0') {
 		    
 		    GSsetType(tempgs, A_DIRECTORY);
-		    GSsetTitle(tempgs, responses[0]);
+		    SetLocalTitle(tempgs->Title, responses[0]);
 		    GSsetHost(tempgs, responses[0]);
 		    GSsetPort(tempgs, atoi(responses[1]));
-		    GSsetPath(tempgs, responses[2]);
-	       
-		    Load_Dir(tempgs);
+		    LoadTypedPath(tempgs, responses[2]);
 	       }
 
 	       GSdestroy(tempgs);
@@ -2299,7 +2424,7 @@ main(int argc, char **argv)
 			 if (!(doneflags & G_TYPE))
 			      GSsetType(tempgs, A_DIRECTORY);
 			 if (!(doneflags & G_NAME))
-			      GSsetTitle(tempgs, response[0]);
+			      SetLocalTitle(tempgs->Title, response[0]);
 
 			 process_request(tempgs);
 		    }
@@ -2344,7 +2469,7 @@ main(int argc, char **argv)
 
 	       tempgs = GSnew();
 	       GSsetType(tempgs, A_DIRECTORY);
-	       GSsetTitle(tempgs, responses[0]);
+	       SetLocalTitle(tempgs->Title, responses[0]);
 	       GSsetHost(tempgs, AFTP_HOST);
 	       GSsetPort(tempgs, AFTP_PORT);
 
@@ -2356,10 +2481,8 @@ main(int argc, char **argv)
 	       snprintf(FTPpath, size, "ftp:%s@%s%s%s", responses[0],
 			(*dir == '/') ? "" : "/", dir,
 			(*dir == '\0' || dir[strlen(dir)-1] == '/') ? "" : "/");
-	       GSsetPath(tempgs, FTPpath);
+	       LoadTypedPath(tempgs, FTPpath);
 	       free(FTPpath);
-	       
-	       Load_Dir(tempgs);
 
 	       GSdestroy(tempgs);
 	       for (field=0; field<2; field++)
@@ -2402,7 +2525,7 @@ main(int argc, char **argv)
 		    GScpy(tempgs, GDgetEntry(CurrentDir, curitem-1));
 
 	       GSsetType(tempgs, A_DIRECTORY);
-	       GSsetTitle(tempgs, Gtxt("Root menu: ",135));
+	       SetLocalTitle(tempgs->Title, Gtxt("Root menu: ",135));
 	       STRcat(tempgs->Title, GSgetHost(tempgs));
 	       GSsetPath(tempgs, NULL);
 
@@ -2434,7 +2557,7 @@ main(int argc, char **argv)
 				   GDgetCurrentItem(OldDirs[iLevel-1])-1));
 
 	       GSsetType(tempgs, A_DIRECTORY);
-	       GSsetTitle(tempgs, Gtxt("Root menu: ",135));
+	       SetLocalTitle(tempgs->Title, Gtxt("Root menu: ",135));
 	       STRcat(tempgs->Title, GSgetHost(tempgs));
 	       GSsetPath(tempgs, NULL);
 
@@ -2470,19 +2593,23 @@ main(int argc, char **argv)
 	  case 'a': /** add current item as a bookmark **/
 	  {
 	       GopherObj *tmpgs;
+	       char      *tmps;
 
 	       if (RCgetBookmarkDir(GlobalRC) == NULL) {
  		    RCsetBookmarkDir(GlobalRC,GDnew(32));
-		    GDsetTitle(RCgetBookmarkDir(GlobalRC), Gtxt("Bookmarks",67));
+		    SetLocalTitle(RCgetBookmarkDir(GlobalRC)->Title,
+				  Gtxt("Bookmarks",67));
 	       }
 
 	       tmpgs = GSnew();
 	       GScpy(tmpgs, GDgetEntry(CurrentDir, GDgetCurrentItem(CurrentDir)-1));
 	       
-	       if (NameBookmark(tmpgs, GSgetTitle(tmpgs))) {
+	       tmps = CHRtoutf8(GSgetTitle(tmpgs), GSgetCharset(tmpgs));
+	       if (NameBookmark(tmpgs, tmps)) {
 		    GDaddGS(RCgetBookmarkDir(GlobalRC), tmpgs);
 		    ChangedDefs = TRUE;
 	       }
+	       free(tmps);
 
 	       logrequest("ADD BOOKMARK", tmpgs);
 
@@ -2501,7 +2628,8 @@ main(int argc, char **argv)
 
 	       if (RCgetBookmarkDir(GlobalRC) == NULL) {
 		    RCsetBookmarkDir(GlobalRC,GDnew(32));
-		    GDsetTitle(RCgetBookmarkDir(GlobalRC), Gtxt("Bookmarks",67));
+		    SetLocalTitle(RCgetBookmarkDir(GlobalRC)->Title,
+				  Gtxt("Bookmarks",67));
 	       }
 
 	       if (CurrentDir == RCgetBookmarkDir(GlobalRC)) {
@@ -2527,17 +2655,24 @@ main(int argc, char **argv)
 			   GSdestroy(tmpgs);
 			   break;
            }
+	       tmps = NULL;
+	       if (GSgetType(tmpgs) == '7' &&
+		   (tmps = ServerText(Searchstring, tmpgs)) == NULL) {
+		    GSdestroy(tmpgs);
+		    break;
+	       }
 	       if (NameBookmark(tmpgs, GDgetTitle(CurrentDir))) {
 		    /*** Freeze the search, if there was one. ***/
 		    if (GSgetType(tmpgs) == '7') {
 			 STRcat(tmpgs->Selstr, "\t");
-			 STRcat(tmpgs->Selstr, Searchstring);
+			 STRcat(tmpgs->Selstr, tmps);
 			 GSsetType(tmpgs, '1');
 		    }
 
 		    GDaddGS(RCgetBookmarkDir(GlobalRC), tmpgs);
 		    ChangedDefs = TRUE;
 	       }
+	       free(tmps);
 	       logrequest("ADD BOOKMARK", tmpgs);
 
 	       GSdestroy(tmpgs);
@@ -2783,7 +2918,8 @@ main(int argc, char **argv)
 		    break;
 
 	       GSsetType(tempgs, A_FILE);
-	       GSsetTitle(tempgs, Gtxt("Local Date and Time",104));
+	       SetLocalTitle(tempgs->Title,
+			     Gtxt("Local Date and Time",104));
 	       GSsetHost(tempgs, responses[0]);
 	       GSsetPort(tempgs, 13);
 	       GSsetPath(tempgs, NULL);
@@ -2857,10 +2993,16 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 {
      int failed = 0;
      int sockfd;
-     int numbytes;
+     int numbytes, i;
+     char *cp, *words = NULL;
      GopherDirObj *NewDir = NULL;
 
      DebugGSplusPrint(ZeGopher,"Load_Index_or_Dir");
+
+     if (GSgetType(ZeGopher) == A_INDEX &&
+	 (words = ServerText(Searchmungestr, ZeGopher)) == NULL)
+	  return(1);
+
      NewDir = GDnew(32);
 
 
@@ -2871,6 +3013,7 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 
 	  check_sock(sockfd, GSgetHost(ZeGopher), GSgetPort(ZeGopher));
 	  GDdestroy(NewDir);
+	  free(words);
 	  return(1);
      }
      else {
@@ -2880,8 +3023,9 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 	  }
 	  else if (GSgetType(ZeGopher) == A_INDEX) {
 	       Draw_Status(Gtxt("Searching...",143)); refresh();
-	       GStransmit(ZeGopher, sockfd, Searchmungestr, "$", NULL);
+	       GStransmit(ZeGopher, sockfd, words, "$", NULL);
 	  }
+	  free(words);
 
 	  numbytes = GSrecvHeader(ZeGopher, sockfd);
 
@@ -2909,13 +3053,20 @@ Load_Index_or_Dir(GopherObj *ZeGopher, char *Searchmungestr)
 	       return(failed);
 	  }
 
+	  /* The titles come from the server of the menu */
+	  for (i = 0; i < GDgetNumitems(NewDir); i++)
+	       GSsetCharset(GDgetEntry(NewDir, i), HostCharset(ZeGopher));
+
+	  /* The title of a menu is in UTF-8, unlike those of its items */
+	  cp = CHRtoutf8(GSgetTitle(ZeGopher), GSgetCharset(ZeGopher));
+	  GDsetTitle(NewDir, cp);
+	  free(cp);
 	  if (GSgetType(ZeGopher) == A_INDEX) {
-	       GDsetTitle(NewDir, GSgetTitle(ZeGopher));
+	       cp = CHRlocaltodisplay(Searchmungestr);
 	       STRcat(NewDir->Title, ": ");
-	       STRcat(NewDir->Title, Searchmungestr);
+	       STRcat(NewDir->Title, cp);
+	       free(cp);
 	  }
-          else
-	       GDsetTitle(NewDir, GSgetTitle(ZeGopher));
 
 	  GDsetLocation(NewDir, ZeGopher);
 
@@ -2978,7 +3129,7 @@ process_request(GopherObj *ZeGopher)
      case A_IMAGE:
           if (!RCdisplayCommand(GlobalRC, "Image", "", ImageCmd,
 				sizeof(ImageCmd)) ||
-	      !strncasecmp(ImageCmd, "- none -", 8) ||
+	      !ASCIIncasecmp(ImageCmd, "- none -", 8) ||
 	      ImageCmd[0] == '\0') {
 	       CursesErrorMsg(Gtxt("Sorry, this machine doesn't support images",158));
 	       break;
@@ -3027,7 +3178,7 @@ process_request(GopherObj *ZeGopher)
 	      if ((type=GSgetType(ZeGopher)) == A_TELNET &&
 	          (!RCdisplayCommand(GlobalRC, "Terminal/telnet", "", buf,
 				     sizeof(buf)) ||
-		   !strncasecmp(buf, "- none -", 8) ||
+		   !ASCIIncasecmp(buf, "- none -", 8) ||
 	 	   buf[0] == '\0')) {
 	          CursesErrorMsg(Gtxt("Sorry, telnet is not available.",157));
 		  break;
@@ -3035,7 +3186,7 @@ process_request(GopherObj *ZeGopher)
 	      else if (type == A_TN3270 &&
 	          (!RCdisplayCommand(GlobalRC, "Terminal/tn3270", "", buf,
 				     sizeof(buf)) ||
-		   !strncasecmp(buf, "- none -", 8) ||
+		   !ASCIIncasecmp(buf, "- none -", 8) ||
 	 	   buf[0] == '\0')) {
 	          CursesErrorMsg(Gtxt("Sorry, tn3270 is not available.",160));
 		  break;
@@ -3073,7 +3224,7 @@ process_request(GopherObj *ZeGopher)
       case A_MOVIE:
 	  if (!RCdisplayCommand(GlobalRC, "video", "", MovieCmd,
 				sizeof(MovieCmd)) ||
-	      !strncasecmp(MovieCmd, "- none -", 8) ||
+	      !ASCIIncasecmp(MovieCmd, "- none -", 8) ||
 	      MovieCmd[0] == '\0') {
 		CursesErrorMsg(Gtxt("Sorry, this machine doesn't support movies",165));
 		break;
@@ -3102,6 +3253,50 @@ process_request(GopherObj *ZeGopher)
 
 
 /*
+ * Convert text from a server for describe_gopher().  The pager gets UTF-8, and
+ * a gripe is in the character set of the locale.  The caller frees the result.
+ */
+
+static char *
+DescribeText(const char *text, const CHRset *set, boolean gripe)
+{
+     char *display, *local;
+
+     if (!gripe)
+	  return(CHRtoutf8(text, set));
+
+     display = CHRtodisplay(text, set);
+     local   = CHRtolocal(display);
+     free(display);
+     return(local);
+}
+
+
+/*
+ * Write a line of a block from a server for describe_gopher()
+ */
+
+static void
+DescribeLine(FILE *file, const char *text, GopherObj *gs, boolean gripe)
+{
+     char *line = DescribeText(text, HostCharset(gs), gripe);
+
+     fprintf(file, "%s\n", line);
+     free(line);
+}
+
+/* Write spaces after text to fill a column that's width wide */
+static void
+DescribePad(FILE *file, const char *text, int width)
+{
+     int i;
+
+     for (i = (text == NULL) ? 0 : CURtextwidth(text); i < width; i++)
+	  fputc(' ', file);
+}
+
+
+/*
  * Provide information about a gopher item...
  * Should use curses...  But....
  *
@@ -3116,7 +3311,9 @@ describe_gopher(const char *banner, GopherStruct *ZeGopher, FILE *gripefile)
      Blockobj *bl;
      char *bname;
      int i,j, views;
-     GopherObj *infogs = NULL;
+     GopherObj *infogs = NULL, *link;
+     char *text;
+     boolean gripe = (gripefile != NULL);
 
      GSgetginfo(ZeGopher, TRUE);
 
@@ -3134,13 +3331,25 @@ describe_gopher(const char *banner, GopherStruct *ZeGopher, FILE *gripefile)
 	  }
 	  infogs = GSnew();
 	  GSsetType(infogs, A_FILE);
-	  GSsetTitle(infogs, Gtxt("Link Info",103));
+	  SetLocalTitle(infogs->Title, Gtxt("Link Info",103));
 	  GSsetLocalFile(infogs, tmpfilename);
 	  GSsetLocalView(infogs, "text/plain");
 	  free(tmpfilename);
      }
 
-     GStoLink(ZeGopher, fileno(tmpfile), TRUE);
+     link = GSnew();
+     GScpy(link, ZeGopher);
+     text = DescribeText(GSgetTitle(ZeGopher), GSgetCharset(ZeGopher), gripe);
+     GSsetTitle(link, text);
+     free(text);
+     if (GSgetAdmin(ZeGopher) != NULL) {
+	  text = DescribeText(GSgetAdmin(ZeGopher), HostCharset(ZeGopher),
+			      gripe);
+	  GSsetAdmin(link, text);
+	  free(text);
+     }
+     GStoLink(link, fileno(tmpfile), TRUE);
+     GSdestroy(link);
 
      fprintf(tmpfile, "<URL:%s>\n\n", GSgetURL(ZeGopher,""));
      fflush(tmpfile);
@@ -3161,7 +3370,8 @@ describe_gopher(const char *banner, GopherStruct *ZeGopher, FILE *gripefile)
 	       if (bname != NULL && strcmp(bname, "ABSTRACT") == 0) {
 		    fprintf(tmpfile, "%s\n---------\n\n", bname);
 		    for (j=0; j < BLgetNumLines(bl); j++) {
-			 fprintf(tmpfile, "%s\n", BLgetLine(bl, j));
+			 DescribeLine(tmpfile, BLgetLine(bl, j), ZeGopher,
+				      gripe);
 		    }
 		    fprintf(tmpfile, "\n");
 		    break;
@@ -3182,20 +3392,17 @@ describe_gopher(const char *banner, GopherStruct *ZeGopher, FILE *gripefile)
 	       cp = VIgetSize(ZeView);
 	       if (cp != NULL)
 		    fprintf(tmpfile, "%s", cp);
-	       else
-		    cp = "";
 
-	       for (i=(int) strlen(cp); i<11; i++)
-		    fputc(' ', tmpfile);
+	       DescribePad(tmpfile, cp, 11);
 
 	       
 	       cp = VIprettyLang(ZeView, "En_US"); 
-	       if (cp != NULL)
-		    fprintf(tmpfile, "%s", cp);
-	       else
+	       if (cp == NULL)
 		    cp = VIgetLang(ZeView);
-	       for (i=(cp ? (int) strlen(cp) : 0); i<14; i++)
-		    fputc(' ', tmpfile);
+	       text = DescribeText(cp, NULL, gripe);
+	       fprintf(tmpfile, "%s", text);
+	       DescribePad(tmpfile, text, 14);
+	       free(text);
 
 	       cp = VIgetType(ZeView);
 	       fprintf(tmpfile, "%s\n", cp);
@@ -3214,7 +3421,7 @@ describe_gopher(const char *banner, GopherStruct *ZeGopher, FILE *gripefile)
 			 if ( (strncmp(cp, "Admin:", 5) != 0) &&
 			      (strncmp(cp, "Mod-Date:", 9) != 0) &&
 			      (strncmp(cp, "TTL:", 4) != 0) ) {
-			      fprintf(tmpfile, "%s\n", cp);
+			      DescribeLine(tmpfile, cp, ZeGopher, gripe);
 			 }
 		    }
 		    fprintf(tmpfile, "\n");

@@ -8,7 +8,7 @@ import urllib.parse
 
 import pytest
 
-from conftest import latin1_shown
+from conftest import LATIN1_ENV, latin1_shown, needs_latin1_env
 
 # Record the arguments
 PROGRAM = """#!/bin/sh
@@ -403,6 +403,7 @@ def test_typeahead_viewer(server, start_client, tmp_path):
     client.expect(b"Page: 1/1")
 
 
+@needs_latin1_env
 def test_latin1_dialog(server, start_client):
     """A byte above 127 in a long dialog line shows without attributes."""
     server.items[b"/"] = (
@@ -411,7 +412,7 @@ def test_latin1_dialog(server, start_client):
         b"+-2\r\n+INFO: 0item\t/f\t127.0.0.1\t%d\t+\r\n"
         b"+VIEWS:\r\n Text/plain: <1k>\r\n" % server.port)
     server.items[b"/f"] = b"--1\r\nab" + b"\xe9" * 100 + b"\r\n.\r\n"
-    client = start_client()
+    client = start_client(**LATIN1_ENV)
     client.raw = b""
     client.send(b"\r")
     client.expect(b"[OK: Enter]")

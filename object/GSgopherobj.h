@@ -122,6 +122,7 @@
 
 typedef struct g_struct GopherObj;
 #include "BLblock.h"
+#include "CHRset.h"
 
 #include "VIews.h"
 #include "url.h"
@@ -189,6 +190,7 @@ struct g_struct
 {
      char    sFileType;     /* The type of object (A_FILE, A_CSO, etc)*/
      String  *Title;        /* User displayable title */
+     const CHRset *charset; /* For the title, or NULL if we have to guess */
      String  *Selstr;       /* Selector string on host... */
      String  *Host;         /* Internet name of host                  */
      int     iPort;         /* Port number on host                    */
@@ -213,6 +215,10 @@ typedef struct g_struct GopherStruct;
 
 #define GSgetTitle(a) ((STRget((a)->Title)))
 #define GSsetTitle(a,b) ((STRset((a)->Title, b)))
+
+/* A menu can have items from other servers, so this isn't for the contents */
+#define GSgetCharset(a)   ((a)->charset)
+#define GSsetCharset(a,b) ((a)->charset=(b))
 
 #define GSgetPath(a) ((STRget((a)->Selstr)))
 #define GSsetPath(a,b) ((STRset((a)->Selstr, b)))

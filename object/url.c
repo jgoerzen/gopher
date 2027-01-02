@@ -86,6 +86,7 @@
 #include "Malloc.h"
 #include "String.h"
 #include "compatible.h"
+#include "util.h"
 
 Url *
 URLnew(void)
@@ -219,15 +220,15 @@ URLgetService(Url *url)
 	  
 	  st = unknown;
 	  
-	  if (strncasecmp("ftp:", urlcp, 4)==0)
+	  if (ASCIIncasecmp("ftp:", urlcp, 4)==0)
 	       st = ftp;
-	  else if (strncasecmp(urlcp, "gopher:", 7)==0)
+	  else if (ASCIIncasecmp(urlcp, "gopher:", 7)==0)
 	       st = gopher;
-	  else if (strncasecmp(urlcp, "telnet:", 7)==0)
+	  else if (ASCIIncasecmp(urlcp, "telnet:", 7)==0)
 	       st = telnet;
-	  else if (strncasecmp(urlcp, "tn3270:", 7)==0)
+	  else if (ASCIIncasecmp(urlcp, "tn3270:", 7)==0)
 	       st = tn3270;
-	  else if (strncasecmp(urlcp, "http:", 5)==0)
+	  else if (ASCIIncasecmp(urlcp, "http:", 5)==0)
 	       st = http;
 	  
 	  URLsetService(url, st);

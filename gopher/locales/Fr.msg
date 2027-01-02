@@ -30,7 +30,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Usage: %s [-sSbDr] [-T type] [-p chemin] [-t titre] [serveur] [port]+\n"
+9 "Usage: %s [-sSbDru] [-T type] [-p chemin] [-t titre] [serveur] [port]+\n"
 10 "     -s        Mode sécuritaire, utilisateurs sans code d'accès\n"
 11 "     -S        Mode sécuritaire, utilisateurs avec un code d'accès\n"
 12 "     -p chemin Chemin d'accès pour le premier écran\n"

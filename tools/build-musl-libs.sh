@@ -10,7 +10,7 @@
 #   tools/build-musl-libs.sh .ci-cache/musl-libs
 #   P="$PWD/.ci-cache/musl-libs"
 #   ./configure CC="musl-gcc -static -L$P/lib" \
-#     CFLAGS="-O2 -I$P/include -I$P/include/ncurses" </dev/null
+#     CFLAGS="-O2 -I$P/include -I$P/include/ncursesw" </dev/null
 #
 # An optional second argument cross-builds for armhf or i386 instead
 # of the host architecture:
@@ -28,6 +28,8 @@
 # The i386 target compiles for the i486 instruction set (-march=i486).
 # It requires gcc-i686-linux-gnu and musl-tools:i386, which has a musl-gcc
 # wrapper that calls it.  tools/i386-musl-container.sh has both.
+#
+# ncurses has support for wide characters, which gopher needs for UTF-8.
 #
 # ncurses carries built-in fallback entries for common terminal types
 # on every target.  Generating them requires a host C compiler (cc).
@@ -60,7 +62,7 @@ case "$TARGET" in
        exit 1 ;;
 esac
 
-if [ -f "$PREFIX/lib/libncurses.a" ] && [ -f "$PREFIX/lib/libcheck.a" ]; then
+if [ -f "$PREFIX/lib/libncursesw.a" ] && [ -f "$PREFIX/lib/libcheck.a" ]; then
     echo "musl libraries already built in $PREFIX, skipping."
     exit 0
 fi
@@ -120,7 +122,7 @@ esac
 # nothing here should touch the build host's terminfo files.
 NCURSES_OPTS="--without-shared --without-debug --without-ada \
 --without-manpages --without-tests --without-cxx-binding \
---enable-widec=no \
+--enable-widec \
 --with-terminfo-dirs=/usr/share/terminfo:/etc/terminfo:/lib/terminfo \
 --with-default-terminfo-dir=/usr/share/terminfo"
 
@@ -146,8 +148,9 @@ CC="$TARGET_CC" ./configure $AUTOCONF_HOST_FLAG \
 make -j"$(nproc)"
 make install.libs install.includes
 
-# The gopher configure script looks for -lcurses.
-ln -sf libncurses.a "$PREFIX/lib/libcurses.a"
+# The gopher configure script looks for -lncursesw, and for -lcurses with
+# --disable-utf8.
+ln -sf libncursesw.a "$PREFIX/lib/libcurses.a"
 
 # Skip the documentation, which needs texinfo, and the shared library.
 #

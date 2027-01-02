@@ -26,7 +26,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Usage-ay: %s [-sSbDr] [-T ype-tay] [-p ath-pay] [-t itle-tay] [ostname-hay ort-pay]+\n"
+9 "Usage-ay: %s [-sSbDru] [-T ype-tay] [-p ath-pay] [-t itle-tay] [ostname-hay ort-pay]+\n"
 10 "     -s      ecure-say ode-may, users-ay ithout-way own-ay account-ay\n"
 11 "     -S      ecure-say ode-may, users-ay ith-way own-ay account-ay\n"
 12 "     -p path ecify-spay ath-pay o-tay initial-ay item-ay\n"

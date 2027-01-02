@@ -3,7 +3,10 @@
 The programs come from the build in the source tree, unless GOPHER_BUILD
 names another directory.
 """
+import codecs
+import importlib
 import fcntl
+import locale
 import os
 import re
 import select
@@ -33,7 +36,7 @@ CLOSE_TIMEOUT = 5
 # the line drawing characters.  Client.expect() takes these out, which leaves
 # the text in the order that curses wrote it.  It won't match text that curses
 # wrote in pieces with cursor moves between them.  A test that cares what the
-# screen looks like needs a terminal emulator such as pyte instead.
+# screen looks like needs Client.screen() instead.
 ESCAPES = re.compile(
     rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b.|[\x0e\x0f]")
 
@@ -51,6 +54,36 @@ os.execv(sys.argv[2], sys.argv[2:])
 """
 
 
+def find_locale(codeset, names):
+    """Return the first of names that is a locale with the codeset, or None."""
+    saved = locale.setlocale(locale.LC_CTYPE)
+    try:
+        for name in names:
+            try:
+                locale.setlocale(locale.LC_CTYPE, name)
+                found = locale.nl_langinfo(locale.CODESET)
+                if codecs.lookup(found) == codecs.lookup(codeset):
+                    return name
+            except (locale.Error, LookupError):
+                pass
+    finally:
+        locale.setlocale(locale.LC_CTYPE, saved)
+    return None
+
+
+# The names of locales differ between systems.  On Linux, LOCPATH can name a
+# directory with more of them.
+UTF8 = find_locale("UTF-8", ["C.UTF-8", "C.utf8", "en_US.UTF-8"])
+# Where "I" isn't the upper case of "i"
+TURKISH = find_locale("UTF-8", ["tr_TR.UTF-8", "tr_TR.utf8"])
+
+needs_utf8 = pytest.mark.skipif(UTF8 is None, reason="needs a UTF-8 locale")
+
+# The curses library in NetBSD loses them
+needs_marks = pytest.mark.skipif(sys.platform.startswith("netbsd"),
+                                 reason="curses has no combining characters")
+
+
 def built_with(text):
     """Return True if the client has the bytes text in it.
 
@@ -58,6 +91,26 @@ def built_with(text):
     """
     with open(os.path.join(BUILD, "gopher", "gopher"), "rb") as prog:
         return text in prog.read()
+
+
+# In a static client with musl, every locale but C is in UTF-8, whatever the
+# system has.
+LATIN1 = None if built_with(b"MUSL_LOCPATH") else find_locale("ISO-8859-1", [
+    "de_DE.ISO8859-1", "de_DE.ISO-8859-1", "de_DE.iso88591",
+    "en_US.ISO8859-1", "en_US.ISO-8859-1", "en_US.iso88591"])
+needs_latin1 = pytest.mark.skipif(LATIN1 is None,
+                                  reason="needs an ISO-8859-1 locale")
+
+# With UTF-8 support, the client only sends a byte above 127 to the terminal
+# as it is in an ISO-8859-1 locale.  Without it, the locale doesn't matter.
+GOPHER_UTF8 = not built_with(b"built without UTF-8")
+LATIN1_ENV = {"LC_ALL": LATIN1} if GOPHER_UTF8 else {}
+needs_latin1_env = pytest.mark.skipif(GOPHER_UTF8 and LATIN1 is None,
+                                      reason="needs an ISO-8859-1 locale")
+
+# OpenBSD doesn't have iconv(), so we only know a few character sets there
+needs_iconv = pytest.mark.skipif(
+    GOPHER_UTF8 and not built_with(b"iconv_open"), reason="needs iconv()")
 
 
 def latin1_shown(raw, prefix, count):
@@ -160,6 +213,7 @@ class Client:
         if size is None:
             env = {"LINES": "24", "COLUMNS": str(columns), **env}
         self.seen = b""
+        self.size = size or (int(env["LINES"]), int(env["COLUMNS"]))
         # All output, with the escape sequences
         self.raw = b""
         self.fd, tty = os.openpty()
@@ -211,6 +265,25 @@ class Client:
                     break
                 self.raw += data
                 self.seen = ESCAPES.sub(b"", self.seen + data)
+
+    def screen(self):
+        """Return a pyte.Screen with everything that the client has written.
+
+        This skips the test if we don't have pyte.  It starts with an empty
+        screen, so don't clear raw before this.
+        """
+        # GitHub sets CI, where a skip would go unnoticed
+        if os.environ.get("CI"):
+            pyte = importlib.import_module("pyte")
+        else:
+            pyte = pytest.importorskip("pyte")
+        screen = pyte.Screen(self.size[1], self.size[0])
+        pyte.ByteStream(screen).feed(self.raw)
+        return screen
+
+    def rows(self):
+        """Return the lines on the screen without the spaces at the end."""
+        return [line.rstrip() for line in self.screen().display]
 
     def send(self, data):
         """Type data."""
@@ -278,6 +351,9 @@ def start_client(server, tmp_path):
     before the host name, a terminal width (columns), environment variables
     (None unsets one), the bytes for ~/.gopherrc, a size limit for files
     (filesize), and the text to wait for if it isn't "Page: 1/1" (page).
+
+    LC_ALL is C unless you give another one, so that the results don't depend
+    on who runs the tests.
     """
     clients = []
     cwd = tmp_path / "cwd"
@@ -292,7 +368,8 @@ def start_client(server, tmp_path):
         env = {**{k: v for k, v in os.environ.items()
                   if k not in ("TERM", "LINES", "COLUMNS")},
                # Without SHELL, the client refuses to set options
-               "HOME": str(home), "SHELL": "/bin/sh", **env}
+               "HOME": str(home), "SHELL": "/bin/sh", "LC_ALL": "C",
+               **env}
         env = {k: v for k, v in env.items() if v is not None}
         client = Client([*args, "-p", "/", "127.0.0.1", str(server.port)],
                         str(cwd), env, columns, filesize=filesize)

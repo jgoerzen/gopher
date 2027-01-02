@@ -4,7 +4,7 @@ Build with AddressSanitizer to catch overflows that might not show otherwise.
 """
 import pytest
 
-from conftest import latin1_shown
+from conftest import LATIN1_ENV, latin1_shown, needs_latin1_env
 
 LINE = b"x" * 70 + b"\r\n"
 
@@ -51,6 +51,7 @@ def test_percent_large(server, start_client):
     client.expect(b"Page: 1/1")
 
 
+@needs_latin1_env
 def test_latin1_search(server, start_client):
     """A byte above 127 before a search match shows without attributes.
 
@@ -59,7 +60,7 @@ def test_latin1_search(server, start_client):
     """
     server.menu((b"0text", b"/f"))
     server.items[b"/f"] = LINE * 30 + b"caf\xe9 end\r\n.\r\n"
-    client = start_client()
+    client = start_client(**LATIN1_ENV)
     client.send(b"\r")
     client.expect(b"%")
     client.send(b"/")
@@ -73,11 +74,12 @@ def test_latin1_search(server, start_client):
     client.expect(b"Page: 1/1")
 
 
+@needs_latin1_env
 def test_latin1_title(server, start_client):
     """A byte above 127 in a long title shows without attributes."""
     server.menu((b"0ab" + b"\xe9" * 200, b"/f"))
     server.items[b"/f"] = text(10)
-    client = start_client()
+    client = start_client(**LATIN1_ENV)
     client.raw = b""
     client.send(b"\r")
     client.expect(b"100%")

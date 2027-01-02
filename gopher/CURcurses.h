@@ -138,6 +138,7 @@
 
 #include "boolean.h"
 #include "STRstring.h"
+#include "CHRset.h"
 
 #ifdef KEY_RIGHT
 #  define SYSVCURSES
@@ -297,6 +298,9 @@ void      CURrightline(CursesObj *cur, char *theline, int yval);
 void      CURenter(CursesObj *cur);
 void      CURexit(CursesObj *cur);
 int       CURgetch(CursesObj *cur);
+int       CURaddtext(WINDOW *win, const char *text, int width);
+int       CURtextwidth(const char *text);
+void      CURadddots(WINDOW *win, const char *text, int width);
 int       CURoutchar(int c);
 int       CURGetOneOption(CursesObj *cur, const char *Title,
 			  const char *OptionName, char *Response);
@@ -313,6 +317,7 @@ int       CURDialog(CursesObj *cur, const char *Wintitle,
 		    const char *const *Message);
 void      CURgetYesorNo(CursesObj *cur, const char *OptionName,
 			char *Response);
+size_t    CURinputsize(void);
 char     *CURinputline(const char *text);
 int       CURRequest(CursesObj *cur, const char *Wintitle,
 		     const char *const *Prompts,
@@ -324,7 +329,7 @@ int       CURChoice(CursesObj *cur, const char *WinTitle,
 void      CURbutton(CursesObj *cur, WINDOW *win, const char *Label,
 		    boolean bright);
 void      CURbox(CursesObj *cur, WINDOW *win, int height, int width);
-int       CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, 
-                     int maxlength, boolean hidden);
+int       CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline,
+		     size_t size, int maxlength, boolean hidden);
 #endif  /* CURCURSES_H */
 

@@ -481,6 +481,7 @@ GSinit(GopherObj *gs)
      GSsetType(gs, '\0');
      
      STRinit(gs->Title);
+     GSsetCharset(gs, NULL);
      STRinit(gs->Selstr);
      STRinit(gs->Host);
      GSunlinkLocalFile(gs);
@@ -601,7 +602,7 @@ GSgetURLhtml(GopherObj *gs, const char *ticket)
 	       for (views=0; views< GSgetNumViews(gs); views++) {
 		    cp2 = VIgetType(GSgetView(gs, views));
 		    if (cp2 != NULL &&
-			strncasecmp(cp2, "text/html", 9) == 0) {
+			ASCIIncasecmp(cp2, "text/html", 9) == 0) {
 
 			 cp = STRdupl(cp);
 
@@ -883,7 +884,7 @@ GStoNet(GopherObj *gs, int sockfd)
      for (i=0; i< GSgetNumBlocks(gs); i++) {
 	  bl = GSgetBlock(gs, i);
 	  cp = BLgetName(bl);
-	  if (cp != NULL && strcasecmp(cp, "ONLYHTML")==0)
+	  if (cp != NULL && ASCIIcasecmp(cp, "ONLYHTML")==0)
 	       return;
      }
      line = STRnew();
@@ -975,7 +976,7 @@ GSplusfromNet(GopherObj *gs, int fd)
 	       if (readtoken(fd,inputline, sizeof(inputline), ':') <= 0) 
 		    return(HARDERROR);
 
-	       if (strcasecmp(inputline, "INFO")==0) {
+	       if (ASCIIcasecmp(inputline, "INFO")==0) {
 		    /** Get rid of the space. **/
 		    if (readrecvbuf(fd, &plusfield,1) <= 0)
 			 return(HARDERROR);
@@ -1004,9 +1005,9 @@ GSplusfromNet(GopherObj *gs, int fd)
 	       bname = BLgetName(bl);
 	       if (bname == NULL)
 		    bname = "";
-	       if (strcasecmp(bname, "VIEWS")==0) {
+	       if (ASCIIcasecmp(bname, "VIEWS")==0) {
 		    VIAfromBL(gs->gplus->Views, bl);
-	       } else if (strcasecmp(bname, "ADMIN")==0) {
+	       } else if (ASCIIcasecmp(bname, "ADMIN")==0) {
 		    int	 saveAdminBlock = 0;
 
 		    for (i=0; i<BLgetNumLines(bl); i++) {
@@ -1014,11 +1015,11 @@ GSplusfromNet(GopherObj *gs, int fd)
 			 
 			 cp = BLgetLine(bl, i);
 			 
-			 if (strncasecmp(cp, "Admin: ",7)==0)
+			 if (ASCIIncasecmp(cp, "Admin: ",7)==0)
 			      GSsetAdmin(gs, cp+7);
-			 else if (strncasecmp(cp, "Mod-Date: ", 10)==0)
+			 else if (ASCIIncasecmp(cp, "Mod-Date: ", 10)==0)
 			      GSsetModDate(gs, cp+10);
-			 else if (strncasecmp(cp, "TTL: ", 5) == 0)
+			 else if (ASCIIncasecmp(cp, "TTL: ", 5) == 0)
 			      GSsetTTL(gs, atoi(cp+5));
 			 else
 			      saveAdminBlock = 1;
@@ -1026,7 +1027,7 @@ GSplusfromNet(GopherObj *gs, int fd)
 		    if (saveAdminBlock)
 			 BLApush(gs->gplus->OtherBlocks, bl);
 	       
-	       } else if (strcasecmp(bname, "URL")==0) {
+	       } else if (ASCIIcasecmp(bname, "URL")==0) {
 		    char *cp;
 
 		    cp = BLgetLine(bl, 0);
@@ -1194,6 +1195,7 @@ GScpy(GopherObj *dest, GopherObj *orig)
      dest->Itemnum   = orig->Itemnum;
 
      GSsetTitle(dest, GSgetTitle(orig));
+     GSsetCharset(dest, GSgetCharset(orig));
      GSsetPath(dest, GSgetPath(orig));
      GSsetHost(dest, GSgetHost(orig));
      
@@ -1930,12 +1932,12 @@ GSisText(GopherObj *gs, const char *view)
 	  }
      }
      else {
-	  if (strncasecmp(view, "Text",4) == 0 ||
-	      strncasecmp(view, "message/rfc822", 14)==0 ||
-	      strncasecmp(view, "application/postscript", 21)==0 ||
-	      strncasecmp(view, "application/mac-binhex40", 24)==0 ||
-	      strncasecmp(view, "application/rtf", 15) == 0 ||
-	      strncasecmp(view, "application/gopher", 18) == 0)
+	  if (ASCIIncasecmp(view, "Text",4) == 0 ||
+	      ASCIIncasecmp(view, "message/rfc822", 14)==0 ||
+	      ASCIIncasecmp(view, "application/postscript", 21)==0 ||
+	      ASCIIncasecmp(view, "application/mac-binhex40", 24)==0 ||
+	      ASCIIncasecmp(view, "application/rtf", 15) == 0 ||
+	      ASCIIncasecmp(view, "application/gopher", 18) == 0)
 
 
 

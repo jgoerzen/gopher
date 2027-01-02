@@ -329,6 +329,7 @@
 #include "Debug.h"
 #include "String.h"
 #include "util.h"
+#include <limits.h>
 
 #ifdef VMS
 static int w_getch(WINDOW *win);
@@ -507,6 +508,13 @@ CURinit(CursesObj *cur)
 
      CURsetScreen(cur,initscr());
      CURcatchresize(FALSE);
+#ifdef NCURSES_EXT_FUNCS
+     /* Otherwise ncurses asks isprint(), which is FALSE for symbols on
+	FreeBSD, and shows something like "M-)".  CHRtodisplay() already took
+	out what we can't show. */
+     if (CHRgetmode() == CHR_8BIT)
+	  (void) use_legacy_coding(1);
+#endif
 #endif
      cur->inCurses = FALSE;
 
@@ -556,9 +564,9 @@ CURsetGraphicsChars(CursesObj *cur, char *termtype)
 	  int count=0;
 
 	  /** VT100 terminals and above support alternate character set **/
-	  if (strncasecmp(termname, "vt1", 3) == 0 ||
-	      strncasecmp(termname, "vt2", 3) == 0 ||
-	      strncasecmp(termname, "vt3", 3) == 0)
+	  if (ASCIIncasecmp(termname, "vt1", 3) == 0 ||
+	      ASCIIncasecmp(termname, "vt2", 3) == 0 ||
+	      ASCIIncasecmp(termname, "vt3", 3) == 0)
 	       termname = "vtxxx";  /* name in CURgraphicChars[] */
 
 	  while ((term = CURgraphicChars[count++]) != NULL) {
@@ -701,11 +709,137 @@ CURoutchar(int c)
 }
 
 /*
+ * Is a byte a control character that curses shouldn't get?  ncurses shows it as
+ * ^X or ~X, but the curses library in NetBSD sends it to the terminal, where a
+ * server could do harm with it.
+ *
+ * Bytes from 0x80 to 0x9F can be a part of a character in UTF-8, which a wide
+ * ncurses might be able to show.  So, leave those to ncurses.
+ */
+
+static boolean
+CURiscontrol(char c)
+{
+     unsigned char byte = (unsigned char) c;
+
+#ifndef NCURSES_VERSION
+     if (byte >= 0x80 && byte < 0xA0)
+	  return(TRUE);
+#endif
+     return((byte < 0x20 || byte == 0x7F) && c != '\t' && c != '\n' &&
+	    c != '\r' && c != '\b');
+}
+
+
+/*
+ * Draw the first len bytes of text in raw mode
+ */
+
+static void
+CURaddraw(WINDOW *win, const char *text, size_t len)
+{
+     size_t run;
+
+     while (len > 0) {
+	  /* Keep the bytes of a character together for a wide curses */
+	  for (run = 0; run < len && !CURiscontrol(text[run]); run++)
+	       ;
+	  if (run > 0)
+	       waddnstr(win, text, (int) run);
+	  else {
+	       waddch(win, ((unsigned char) *text >= 0x80) ? '~' : '^');
+	       waddch(win, (unsigned char) ((*text & 0x7F) ^ 0x40));
+	       run = 1;
+	  }
+	  text += run;
+	  len  -= run;
+     }
+}
+
+
+/*
+ * Draw text at the cursor, and cut it at width columns unless width is
+ * negative.  Returns the number of columns it took.
+ *
+ * Use this for any text that isn't a plain ASCII string from the source.  The
+ * text can be for display, see CHRset.h, or in the character set of the
+ * locale.
+ */
+
+int
+CURaddtext(WINDOW *win, const char *text, int width)
+{
+     char *display, *local;
+     int  y, x, used;
+
+     if (text == NULL)
+	  text = "";
+     getyx(win, y, x);
+     (void) y;
+
+     if (CHRgetmode() == CHR_RAW) {
+	  CURaddraw(win, text, CHRfit(text, CHRutf8, x,
+				      width < 0 ? INT_MAX : width, &used));
+	  return(used);
+     }
+
+     display = CHRlocaltodisplay(text);
+     display[CHRfit(display, CHRutf8, x, width < 0 ? INT_MAX : width,
+		    &used)] = '\0';
+     local = CHRtolocal(display);
+     waddstr(win, local);
+     free(local);
+     free(display);
+     return(used);
+}
+
+
+/*
+ * Count the columns that CURaddtext() uses for text
+ */
+
+int
+CURtextwidth(const char *text)
+{
+     char *display;
+     int  width;
+
+     if (text == NULL)
+	  return(0);
+     if (CHRgetmode() == CHR_RAW)
+	  return(CHRwidth(text));
+
+     display = CHRlocaltodisplay(text);
+     width   = CHRwidth(display);
+     free(display);
+     return(width);
+}
+
+
+/*
+ * Draw text at the cursor.  If it's wider than width, show the start of it and
+ * three dots.
+ */
+
+void
+CURadddots(WINDOW *win, const char *text, int width)
+{
+     if (CURtextwidth(text) <= width)
+	  (void) CURaddtext(win, text, -1);
+     else {
+	  (void) CURaddtext(win, text, max(width - 3, 0));
+	  (void) CURaddtext(win, "...", max(width, 0));
+     }
+}
+
+
+/*
  * Rightline, uses curses routines to center a line.
  */
 void CURrightline(CursesObj *cur, char *theline, int yval)
 {
-     mvaddstr(yval, (COLS - (int) strlen(theline) -1), theline);
+     move(yval, COLS - CURtextwidth(theline) - 1);
+     (void) CURaddtext(stdscr, theline, -1);
 }
 
 
@@ -718,30 +852,126 @@ void CURrightline(CursesObj *cur, char *theline, int yval)
 void CURcenterline(CursesObj *cur, WINDOW *win, const char *theline,
 		   int yval, int windowidth, boolean bright)
 {
-     char   *TrimmedLine = NULL;
-     size_t width = (size_t) max(windowidth, 0);
-
-     /** Make sure theline fits in the window **/
-     if (strlen(theline) > width) {
-	  TrimmedLine = (char *) malloc(width + 1);
-	  if (TrimmedLine == NULL)
-	       return;
-	  snprintf(TrimmedLine, width + 1, "%.*s...",
-		   max(windowidth - 3, 0), theline);
-	  theline = TrimmedLine;
-     }
-
-     wmove(win, yval, (int) (width - strlen(theline))/2);
+     wmove(win, yval, max(windowidth - CURtextwidth(theline), 0)/2);
 
      if (bright)
 	  wstandout(win);
 
-     waddstr(win, theline);
+     CURadddots(win, theline, windowidth);
 
      if (bright)
 	  wstandend(win);
+}
 
-     free(TrimmedLine);
+
+/* What CURwgetstr() returns for a character that didn't fit, which is in
+   wrapchar then.  The keys of curses aren't negative. */
+#define CURWRAP (-2)
+static char wrapchar[5];
+
+/*
+ * Draw a line that the user can edit at the cursor, and return its width.
+ * Anything over width columns doesn't show.
+ */
+
+static int
+CURdrawinput(WINDOW *win, const char *text, int width, boolean hidden)
+{
+     char *display;
+     int  used = 0;
+
+     if (hidden) {
+	  for (; *text != '\0' && used < width; text += CHRcharlen(text)) {
+	       waddch(win, '*');
+	       used++;
+	  }
+	  return(used);
+     }
+
+     display = CHRtodisplay(text, CHRlocalset());
+     used    = CURaddtext(win, display, max(width, 0));
+     free(display);
+     return(used);
+}
+
+
+/*
+ * Count the columns of the first len bytes of a line that the user can edit
+ */
+
+static int
+CURinputwidth(char *text, size_t len, boolean hidden)
+{
+     char saved = text[len];
+     int  used = 0;
+
+     text[len] = '\0';
+     if (hidden)
+	  for (; *text != '\0'; text += CHRcharlen(text))
+	       used++;
+     else
+	  (void) CHRfit(text, CHRlocalset(), 0, INT_MAX, &used);
+     text[len] = saved;
+     return(used);
+}
+
+
+/*
+ * Put the bytes of a character together, which come one at a time.  Returns
+ * TRUE when it's done, and FALSE if we need more, or for something that we
+ * can't use.
+ */
+
+static boolean
+CURcollect(char *bytes, int ch)
+{
+     size_t len = strlen(bytes);
+
+     if (CHRgetmode() != CHR_UTF8) {
+	  bytes[0] = (char) ch;
+	  bytes[1] = '\0';
+	  return(TRUE);
+     }
+
+     bytes[len++] = (char) ch;
+     bytes[len]   = '\0';
+     if (!CHRisutf8(bytes, len, TRUE)) {
+	  /* Start again with this byte */
+	  bytes[0] = (char) ch;
+	  bytes[1] = '\0';
+	  if (!CHRisutf8(bytes, 1, TRUE))
+	       bytes[0] = '\0';
+	  return(FALSE);
+     }
+     return(CHRisutf8(bytes, len, FALSE));
+}
+
+
+/*
+ * Is a key text, or a part of a character?  isprint() can't tell for a part.
+ * On FreeBSD, it's also FALSE for a symbol such as a copyright sign.
+ */
+
+static boolean
+CURistext(int ch)
+{
+     char       local[2], *utf8;
+     const char *cp;
+     boolean    text;
+
+     if (ch < 0 || ch > 255)
+	  return(FALSE);
+     if (ch < 0x80 || CHRgetmode() == CHR_RAW || CHRgetmode() == CHR_ASCII)
+	  return(isprint(ch) != 0);
+     if (CHRgetmode() == CHR_UTF8)
+	  return(TRUE);
+
+     local[0] = (char) ch;
+     local[1] = '\0';
+     cp   = utf8 = CHRtoserver(local, CHRutf8);
+     text = cp != NULL && CHRnext(&cp) >= 0xA0;
+     free(utf8);
+     return(text);
 }
 
 
@@ -749,33 +979,111 @@ void CURcenterline(CursesObj *cur, WINDOW *win, const char *theline,
  * CURwgetstr is a replacement of getstr that allows editing of the string
  * if the user types control codes we don't recognize, it's returned instead
  * We assume that the incoming string is shorter than the max..
+ *
+ * The line takes up to maxlength columns, and size is the size of inputline
+ * in bytes.
  */
 
 
 int
-CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean hidden)
+CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, size_t size,
+	   int maxlength, boolean hidden)
 {
-     int pointer = 0;
-     int curpointer = 0;
-     int ch;
-     int y,x;
+     /* These are in bytes, and always between two characters.  There can be
+	something in the inputline already. */
+     size_t pointer = strlen(inputline);
+     size_t curpointer = pointer;
+     size_t len, old, step;
+     const char *cp;
+     char   newchar[5], *edited;
+     int    ch, width, oldwidth = 0;
+     int    y,x;
+     boolean text, mark, redraw = TRUE;
 
-     wstandout(win);
-
-     /*** Check to see if there's something in the inputline already ***/
-     while (inputline[pointer] != '\0') {
-	  if (hidden)
-	       waddch(win, '*');
-	  else
-	       waddch(win, (unsigned char) inputline[pointer]);
-	  pointer ++;
-	  curpointer ++;
-     }
-
-     wrefresh(win);
+     newchar[0] = '\0';
+     getyx(win, y, x);
 
      for (;;) {
+	  /*** Draw the line, and blank out what was after it ***/
+	  if (redraw) {
+	       wstandout(win);
+	       wmove(win, y, x);
+	       width = CURdrawinput(win, inputline, maxlength, hidden);
+	       for (; oldwidth > width; oldwidth--)
+		    waddch(win, ' ');
+	       oldwidth = width;
+	  }
+	  redraw = TRUE;
+	  wmove(win, y, x + min(CURinputwidth(inputline, curpointer, hidden),
+				max(maxlength, 0)));
+	  wrefresh(win);
+
 	  ch = CURwgetch(cur,win);
+
+	  text = CURistext(ch);
+	  if (CHRgetmode() != CHR_UTF8 || ch < 0x80 || ch > 255)
+	       newchar[0] = '\0';
+
+	  if (text) {
+	       if (!CURcollect(newchar, ch)) {
+		    redraw = FALSE;
+		    continue;
+	       }
+
+	       cp   = newchar;
+	       mark = CHRgetmode() == CHR_UTF8 && CHRismark(CHRnext(&cp));
+	       if (CHRgetmode() == CHR_UTF8 && (unsigned char) ch >= 0x80) {
+		    /* The control characters from 0x80 to 0x9F aren't text */
+		    cp = newchar;
+		    if (CHRnext(&cp) < 0xA0) {
+			 newchar[0] = '\0';
+			 redraw = FALSE;
+			 continue;
+		    }
+	       }
+
+	       /* Replace the character at the cursor, but a mark goes on the
+		  one before it */
+	       len = strlen(newchar);
+	       old = mark ? 0 : CHRcharlen(inputline + curpointer);
+	       edited = NULL;
+	       if (pointer - old + len < size) {
+		    edited = (char *) STRalloc(NULL, size);
+		    memcpy(edited, inputline, curpointer);
+		    memcpy(edited + curpointer, newchar, len);
+		    memcpy(edited + curpointer + len,
+			   inputline + curpointer + old,
+			   pointer - curpointer - old + 1);
+		    if (CURinputwidth(edited, pointer - old + len, hidden) >
+			maxlength) {
+			 free(edited);
+			 edited = NULL;
+		    }
+	       }
+
+	       if (edited != NULL) {
+		    pointer     = pointer - old + len;
+		    curpointer += len;
+		    memcpy(inputline, edited, pointer + 1);
+		    free(edited);
+	       }
+	       /* Return at the end for word wrapping */
+	       else if (wordwrap && curpointer == pointer && !mark) {
+		    (void) BUFcopy(wrapchar, sizeof(wrapchar), newchar);
+		    wstandend(win);
+		    wrefresh(win);
+		    return(CURWRAP);
+	       } else {
+		    CURBeep(cur);
+		    redraw = FALSE;
+	       }
+	       newchar[0] = '\0';
+	       continue;
+	  }
+
+	  /* Find the start of the character before the cursor */
+	  for (old = 0, step = 0; old < curpointer; old += step)
+	       step = CHRcharlen(inputline + old);
 
 	  switch (ch) {
 
@@ -783,37 +1091,17 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
 #ifdef CONTROLX
 	  case '\030':
 #endif
-	       inputline[pointer] = '\0';
 	       wstandend(win);
 	       return(ch);
 	       break;
 
 	  case '\b':  /*** backspace and delete ***/
 	       if (curpointer > 0) {
-		    char *cp;
-
-		    getyx(win, y, x);
-		    wmove(win, y, x-1);
-		    
 		    /* Update the string */
-
-		    for (cp = inputline + curpointer - 1; *cp != '\0'; cp++) {
-			 *cp = *(cp + sizeof(char));
-			 if (*cp != '\0') {
-			      if (hidden)
-				   waddch(win, '*');
-			      else
-				   waddch(win, (unsigned char) *cp);
-			 }
-		    }
-		    *cp = '\0';
-		    waddch(win, ' ');
-
-		    pointer--;
-		    curpointer--;
-
-		    wmove(win, y, x-1);
-		    wrefresh(win);
+		    memmove(inputline + curpointer - step,
+			    inputline + curpointer, pointer - curpointer + 1);
+		    pointer    -= step;
+		    curpointer -= step;
 	       }
 	       break;
 
@@ -821,22 +1109,15 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
 	  case KEY_RESIZE:
 	       /* Only stdscr gets here, and the caller redraws it when the
 		  user is done with the line. */
-	       wrefresh(win);
 	       break;
 #endif
 
 	  case '\001':  /*** ^A go to beginning of line ***/
-	       getyx(win, y, x);
-	       wmove(win, y, x-curpointer);
 	       curpointer = 0;
-	       wrefresh(win);
 	       break;
 
 	  case '\005':  /*** ^E go to end of line ***/
-	       getyx(win, y, x);
-	       wmove(win, y, x+pointer-curpointer);
 	       curpointer = pointer;
-	       wrefresh(win);
 	       break;
 
 	  case '\007':  /*** ^G cancel... ***/
@@ -845,80 +1126,26 @@ CURwgetstr(CursesObj *cur, WINDOW *win, char *inputline, int maxlength, boolean 
 	       break;
        
 	  case '\013':  /*** ^K delete to end of line ***/
-	       getyx(win, y, x);
-
-	       while (curpointer < pointer) {
-		    waddch(win, ' ');
-		    pointer--;
-	       }
+	       pointer = curpointer;
 	       inputline[pointer] = '\0';
-	       wmove(win, y, x);
-	       wrefresh(win);
 	       break;
 
 	  case '\025':  /*** ^U erase whole line ***/
-	       getyx(win, y, x);
-	       wmove(win, y, x-curpointer);
-
-	       while (pointer > 0) {
-		    waddch(win, ' ');
-		    pointer--;
-	       }
+	       pointer = curpointer = 0;
 	       inputline[pointer] = '\0';
-	       wmove(win, y, x-curpointer);
-	       curpointer = 0;
-	       wrefresh(win);
 	       break;
 
 	  case KEY_LEFT:
-	       if (curpointer > 0) {
-		    curpointer--;
-		    getyx(win, y, x);
-		    wmove(win, y, x-1);
-		    wrefresh(win);
-	       }
+	       curpointer -= step;
 	       break;
 
 	  case KEY_RIGHT:
-	       if (curpointer < pointer) {
-		    curpointer++;
-		    getyx(win, y, x);
-		    wmove(win, y, x+1);
-		    wrefresh(win);
-	       }
+	       curpointer += CHRcharlen(inputline + curpointer);
 	       break;
 
 	  default:
-	       if (ch < 256 && isprint(ch) && curpointer >= maxlength) {
-		    /* Return at the end for word wrapping */
-		    if (wordwrap) {
-			 /*inputline[curpointer] = ch;*/
-			 inputline[curpointer] = '\0';
-			 wstandend(win);
-			 wrefresh(win);
-			 return(ch);
-		    } else
-			 CURBeep(cur);
-	       }
-
-	       else if (ch < 256 && isprint(ch)) {
-
-		    inputline[curpointer++] = (char) ch;
-
-		    if (curpointer > pointer) {
-			 pointer = curpointer;
-			 inputline[curpointer] = '\0';
-		    }
-		    if (hidden)
-			 waddch(win, '*');
-		    else
-			 waddch(win, (chtype) ch);
-		    wrefresh(win);
-	       }
-	       else {
-		    wstandend(win);
-		    return(ch);
-	       }
+	       wstandend(win);
+	       return(ch);
 	  } /* switch */
      } /* for */
 }
@@ -1084,6 +1311,18 @@ CURgetch(CursesObj *cur)
 }  
 
 /*
+ * The size of a buffer with room for a screen line, where each character can
+ * take four bytes.  This changes when the user resizes the terminal.
+ */
+
+size_t
+CURinputsize(void)
+{
+     return(((size_t) max(COLS, 256) + 2) * 4);
+}
+
+
+/*
  * Make a buffer for CURGetOneOption(), CURRequest(), or CURrequester() that
  * holds a copy of text and has room for a screen line.  Get a new one for
  * each use, since the screen can grow.
@@ -1095,12 +1334,12 @@ char *
 CURinputline(const char *text)
 {
      char   *line;
-     size_t size = max((size_t) COLS, 256);
+     size_t size;
 
      if (text == NULL)
 	  text = "";
 
-     size = max(size, strlen(text)) + 2;
+     size = max(CURinputsize(), strlen(text) + 2);
 
      if ((line = (char *) malloc(size)) != NULL)
 	  snprintf(line, size, "%s", text);
@@ -1147,15 +1386,16 @@ CUROldGetOneOption(CursesObj *cur, const char *OptionName, char *Response)
 {
      int i;
      
-     mvaddstr(LINES-1, 0, OptionName);
+     move(LINES-1, 0);
+     (void) CURaddtext(stdscr, OptionName, -1);
      standout();
      addstr("    ");
      standend();
      clrtoeol();
-     move(LINES-1, (int) strlen(OptionName));
+     move(LINES-1, CURtextwidth(OptionName));
      
      refresh();
-     i = CURwgetstr(cur, stdscr, Response, 4, FALSE);
+     i = CURwgetstr(cur, stdscr, Response, 5, 4, FALSE);
      
      return(i);
 }
@@ -1172,7 +1412,8 @@ CURgetYesorNo(CursesObj *cur, const char *OptionName, char *Response)
      int c;
      int posx, posy;
 
-     mvaddstr(LINES-1, 0, OptionName);
+     move(LINES-1, 0);
+     (void) CURaddtext(stdscr, OptionName, -1);
      clrtoeol();
      getyx(cur->Screen, posy, posx);
      addch(' ');
@@ -1191,7 +1432,8 @@ CURgetYesorNo(CursesObj *cur, const char *OptionName, char *Response)
 	  c = CURgetch(cur);
 
 	  if (c == 'y') {
-	       mvaddstr(posy, posx+1, Gtxt("Yes",180));
+	       move(posy, posx+1);
+	       (void) CURaddtext(stdscr, Gtxt("Yes",180), -1);
 	       move(posy, posx+1);
 	       refresh();
 	       *Response = 'y';
@@ -1199,7 +1441,8 @@ CURgetYesorNo(CursesObj *cur, const char *OptionName, char *Response)
 	       return;
 	  }
 	  else if (c == 'n') {
-	       mvaddstr(posy, posx+1, Gtxt("No ",111));
+	       move(posy, posx+1);
+	       (void) CURaddtext(stdscr, Gtxt("No ",111), -1);
 	       move(posy, posx+1);
 	       refresh();
 	       *Response = 'n';
@@ -1285,7 +1528,7 @@ CURbutton(CursesObj *cur, WINDOW *win, const char *Label, boolean bright)
 	  wstandout(win);
 
      waddstr(win, "[");
-     waddstr(win, Label);
+     (void) CURaddtext(win, Label, -1);
      waddstr(win, "]");
 
      if (bright)
@@ -1306,13 +1549,12 @@ CURDialog(CursesObj *cur, const char *Wintitle, const char *const *Message)
      int winwidth;
 
      while (Message[messheight] != NULL) {
-	  if ((int) strlen(Message[messheight]) > messlength)
-	      messlength = (int) strlen(Message[messheight]);
+	  messlength = max(messlength, CURtextwidth(Message[messheight]));
 	  messheight++;
      }
 
      winwidth = max(31, messlength+6);
-     winwidth = max(winwidth, (int) strlen(Wintitle)+6);
+     winwidth = max(winwidth, CURtextwidth(Wintitle)+6);
      winwidth = max(min(winwidth, COLS-2), 1);
      /* Cut a longer line to fit the window, with a margin of 3 columns */
      messlength = min(messlength, max(winwidth - 6, 0));
@@ -1328,17 +1570,8 @@ CURDialog(CursesObj *cur, const char *Wintitle, const char *const *Message)
 
      /** Add the message **/
      for (i=0; i<messheight; i++) {
-	  int len = (int) strlen(Message[i]), j;
-
           wmove(tempwin, 2+i,(winwidth - messlength)/2);
-
-	  if (len > messlength) {
-	       for (j=0; j < messlength; j++)
-		    waddch(tempwin, (unsigned char) Message[i][j]);
-	  }
-	  else
-	       waddstr(tempwin, Message[i]);
-
+	  (void) CURaddtext(tempwin, Message[i], messlength);
      }
 
 
@@ -1469,6 +1702,7 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
      int         TopField;
      int         WinLines;
      int         WinWidth = COLS - 1;
+     size_t      stowsize = CURinputsize();	/* COLS can change later */
      boolean     editable = FALSE;
      static const char **RequestHelp = NULL;
      
@@ -1491,9 +1725,8 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 	  /*** Skip non editable prompts ***/
 	  if (curitem->thing != CUR_LABEL) {
 	       editable = TRUE;
-	       if (curitem->prompt &&
-		   (int) strlen(curitem->prompt) > maxpromptwidth)
-		    maxpromptwidth = (int) strlen(curitem->prompt);
+	       maxpromptwidth = max(maxpromptwidth,
+				    CURtextwidth(curitem->prompt));
 	  } else {
 	       if (currentfield == numprompts-1)
 		    currentfield++;
@@ -1537,9 +1770,11 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
      while (1) {
           /*** Add the labels ***/
           wmove(tempwin, WinLines - 2, 2);
-          waddstr(tempwin, Gtxt(FORMCANCEL,198));
+          (void) CURaddtext(tempwin, Gtxt(FORMCANCEL,198), -1);
           if (items[currentfield]->thing == CUR_CHOICE)
-               waddstr(tempwin, Gtxt("  [Cycle Values: Space]  [List Values: l]",199));
+               (void) CURaddtext(tempwin,
+		      Gtxt("  [Cycle Values: Space]  [List Values: l]",199),
+				 -1);
           else {
 #ifdef CONTROLX
 	       waddstr(tempwin, " [Accept: ^X] ");
@@ -1554,18 +1789,17 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
           /** Add the prompts and typing area **/
           if (numprompts == 1 && items[0]->thing == CUR_PROMPT) {
 	       wmove(tempwin, 2, 2);
-               waddstr(tempwin, items[0]->prompt);
+               (void) CURaddtext(tempwin, items[0]->prompt, -1);
 
 	       /** Trim the stowage if necessary **/
-	       if ((j = (int) strlen(items[0]->stowage)) > maxlength)
-	            while (j > maxlength)
-	                 (items[0])->stowage[--j] = '\0';
+	       items[0]->stowage[CHRfit(items[0]->stowage, CHRlocalset(), 0,
+					maxlength, NULL)] = '\0';
 
 	       /** Add the stowage if it exists and its black space **/
 	       wmove(tempwin, 4, 2);
 	       wstandout(tempwin);
-	       waddstr(tempwin, items[0]->stowage);
-	       for (j=(int) strlen(items[0]->stowage)+2; j < WinWidth-2; j++)
+	       j = CURdrawinput(tempwin, items[0]->stowage, maxlength, FALSE);
+	       for (j += 2; j < WinWidth-2; j++)
 	            waddch(tempwin, ' ');
 	       wstandend(tempwin);
           }
@@ -1575,9 +1809,10 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 	            wmove(tempwin, 2 + i, 2);
 		    if (items[k]->prompt) {
 			 
-			 waddstr(tempwin, items[k]->prompt);
+			 (void) CURaddtext(tempwin, items[k]->prompt, -1);
 	  
-			 for (j = WinWidth-(int) strlen(items[k]->prompt)-4; j>0;j--)
+			 for (j = WinWidth-CURtextwidth(items[k]->prompt)-4;
+			      j>0; j--)
 			      waddch(tempwin, ' ');
 		    }
 
@@ -1589,16 +1824,16 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 	            case CUR_CHOICE:
 		         /** Add the default **/
 	                 wmove(tempwin, 2 + i, maxpromptwidth + 4);
-		         waddstr(tempwin, 
-                              items[k]->choices[items[k]->chooseitem]);
+		         (void) CURaddtext(tempwin,
+                              items[k]->choices[items[k]->chooseitem], -1);
 		         break;
 			 
 		    case CUR_ASKL:
 			 wmove(tempwin, 2 + i, 2);
 	                 wstandout(tempwin);
-			 waddstr(tempwin, items[k]->stowage);
-			 for (j = WinWidth - (int) strlen(items[k]->stowage) - 4
-			      ; j > 0; j--)
+			 j = CURdrawinput(tempwin, items[k]->stowage,
+					  WinWidth - 5, FALSE);
+			 for (j = WinWidth - j - 4; j > 0; j--)
 		              waddch(tempwin, ' ');
 
 	                 wstandend(tempwin);
@@ -1610,17 +1845,14 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 	                 wmove(tempwin, 2 + i, maxpromptwidth + 4);
 	                 wstandout(tempwin);
 
-	                 if (items[k]->thing == CUR_PASSWD)
-			      for (j = (int) strlen(items[k]->stowage); j > 0; j--)
-			           waddch(tempwin, '*');
-	                 else if (items[k]->stowage)
-		              waddstr(tempwin, items[k]->stowage);
+	                 j = 0;
+	                 if (items[k]->stowage)
+			      j = CURdrawinput(tempwin, items[k]->stowage,
+					       maxlength,
+					       items[k]->thing == CUR_PASSWD);
 
-
-
-			 for (j = WinWidth - 
-			      (items[k]->stowage ? (int) strlen(items[k]->stowage):0)
-			      - maxpromptwidth - 6; j > 0; j--)
+			 for (j = WinWidth - j - maxpromptwidth - 6; j > 0;
+			      j--)
 		              waddch(tempwin, ' ');
 
 	                 wstandend(tempwin);
@@ -1667,7 +1899,7 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 	       boolean done = FALSE;
 
 	       wmove(tempwin, 2 + currentfield - TopField, maxpromptwidth +
-		    (int) strlen(items[currentfield]->choices[choice]) + 4);
+		    CURtextwidth(items[currentfield]->choices[choice]) + 4);
 	       
 	       wrefresh(tempwin);
 
@@ -1676,7 +1908,7 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 
 		    wmove(tempwin, 2 + currentfield - TopField, 
                          maxpromptwidth + 4);
-		    for (i=(int) strlen(items[currentfield]->choices[choice]);
+		    for (i=CURtextwidth(items[currentfield]->choices[choice]);
 			 i>0; i--)
 			 waddch(tempwin, ' ');
 
@@ -1705,7 +1937,8 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 		    wmove(tempwin, 2 + currentfield - TopField, 
                          maxpromptwidth + 4);
 		    
-		    waddstr(tempwin, items[currentfield]->choices[choice]);
+		    (void) CURaddtext(tempwin,
+				 items[currentfield]->choices[choice], -1);
 		    items[currentfield]->chooseitem = choice;
 		    wrefresh(tempwin);
 	       } while (!done);
@@ -1717,7 +1950,7 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 		    zemax = WinWidth - 5;
 		    
 	       ch = CURwgetstr(cur,tempwin,items[currentfield]->stowage,
-                    zemax, items[currentfield]->thing == CUR_PASSWD);
+                    stowsize, zemax, items[currentfield]->thing == CUR_PASSWD);
 	  }
 
 #ifdef CONTROLX
@@ -1921,7 +2154,7 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 
           default:
 	       /* A printable character that didn't fit on the line */
-	       if (wordwrap && ch >= 0 && ch < 256 && isprint(ch)) {
+	       if (wordwrap && ch == CURWRAP) {
 		    char *p;
 		    if ( currentfield == numprompts-1){
 			 CURBeep(cur);
@@ -1938,20 +2171,20 @@ CURrequester(CursesObj *cur, const char *Wintitle, Requestitem **items)
 
 		    /* copy rest of string to next line */
 		    if ( p == NULL )
-			 (void) BUFprintf(items[currentfield+1]->stowage,
-					  (size_t) WinWidth, "%c", ch);
+			 (void) BUFcopy(items[currentfield+1]->stowage,
+					stowsize, wrapchar);
 		    else {
-			 /* Each field has room for WinWidth bytes. */
 			 (void) BUFprintf(items[currentfield+1]->stowage,
-					  (size_t) WinWidth, "%s%c", p+1, ch);
+					  stowsize, "%s%s", p+1, wrapchar);
 
 			 /* now blank out those characters */
 			 *p='\0';
 			 wmove(tempwin, 2 + currentfield - TopField, 2); 
 			 wstandout(tempwin);
-			 waddstr(tempwin, items[currentfield]->stowage);
-			 for (j=(int) strlen(items[currentfield]->stowage)+
-			      maxpromptwidth+4; j < WinWidth-5; j++)
+			 j = CURdrawinput(tempwin,
+					  items[currentfield]->stowage,
+					  WinWidth - 5, FALSE);
+			 for (; j < WinWidth - 4; j++)
 			      waddch(tempwin, ' ');
 			 wstandend(tempwin);
 		    }
@@ -1994,7 +2227,7 @@ CURChoice(CursesObj *cur, const char *WinTitle, const char *const *Choices,
      int    j;
      int    k;
      const char *Marker = Gtxt(" (default)",212);
-     int    MarkerWidth = (int) strlen(Marker);
+     int    MarkerWidth = CURtextwidth(Marker);
      int    MaxChoiceWidth = 0;
      int    NumChoices = 0;
      WINDOW *TempWin;
@@ -2041,13 +2274,13 @@ CURChoice(CursesObj *cur, const char *WinTitle, const char *const *Choices,
      /*** Determine dialog box width ***/
      for (i = 0; i < NumChoices; i++)
           if (i == DefaultChoice)
-               MaxChoiceWidth = max((int) strlen(Choices[i]) + MarkerWidth,
+               MaxChoiceWidth = max(CURtextwidth(Choices[i]) + MarkerWidth,
 				    MaxChoiceWidth);
           else
-               MaxChoiceWidth = max((int) strlen(Choices[i]), MaxChoiceWidth);
+               MaxChoiceWidth = max(CURtextwidth(Choices[i]), MaxChoiceWidth);
 
-     WinWidth = max((int) strlen(Prompt) + 17, MaxChoiceWidth + 15);
-     WinWidth = max((int) strlen(WinTitle) + 8, WinWidth);
+     WinWidth = max(CURtextwidth(Prompt) + 17, MaxChoiceWidth + 15);
+     WinWidth = max(CURtextwidth(WinTitle) + 8, WinWidth);
      WinWidth = max(29, WinWidth);
      WinWidth = max(min(COLS - 2, WinWidth), 1);
 
@@ -2065,7 +2298,8 @@ CURChoice(CursesObj *cur, const char *WinTitle, const char *const *Choices,
 
      /*** Add the prompt ***/
      wmove(TempWin, ChoicesPerPage + 3, 3);
-     wprintw(TempWin, "%s (1-%d): ", Prompt, NumChoices);
+     (void) CURaddtext(TempWin, Prompt, -1);
+     wprintw(TempWin, " (1-%d): ", NumChoices);
 
      /*** Add the labels ***/
      wmove(TempWin, ChoicesPerPage + 4, 3);
@@ -2090,10 +2324,11 @@ CURChoice(CursesObj *cur, const char *WinTitle, const char *const *Choices,
                /* Keep a long choice inside the box.  The marker needs room for
 		  the whole choice, or enough of it to recognize. */
                if (j == DefaultChoice && room >= 0 &&
-		   room >= min((int) strlen(Choices[j]), 10))
-                    wprintw(TempWin, "%.*s%s", room, Choices[j], Marker);
-               else
-                    wprintw(TempWin, "%.*s", limit, Choices[j]);
+		   room >= min(CURtextwidth(Choices[j]), 10)) {
+                    (void) CURaddtext(TempWin, Choices[j], room);
+                    (void) CURaddtext(TempWin, Marker, -1);
+               } else
+                    (void) CURaddtext(TempWin, Choices[j], limit);
                i++;
           }
 
@@ -2206,11 +2441,12 @@ CURChoice(CursesObj *cur, const char *WinTitle, const char *const *Choices,
 	       InBuf[1] = '\0';
 	       InBuf[2] = '\0';
 
-	       i = (int) strlen(Prompt) + (NumChoices < 10 ? 11 : 12);
+	       i = CURtextwidth(Prompt) + (NumChoices < 10 ? 11 : 12);
 	       j = ChoicesPerPage + 3;
 	       wmove(TempWin, j, i);
 
-	       ch = CURwgetstr(cur, TempWin, InBuf, (NumChoices < 10 ? 1 : 2), FALSE);
+	       ch = CURwgetstr(cur, TempWin, InBuf, sizeof(InBuf),
+			       (NumChoices < 10 ? 1 : 2), FALSE);
 	       k = atoi(InBuf);
 
 	       if ((ch == '\n') && (0 < k) && (k <= NumChoices)) {
