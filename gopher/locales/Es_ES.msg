@@ -31,7 +31,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Usage: %s [-sSbDr] [-T type] [-p path] [-t title] [hostname port]+\n"
+9 "Usage: %s [-sSbDru] [-T type] [-p path] [-t title] [hostname port]+\n"
 10 "     -s      Modo seguro, usuarios sin cuenta propia\n"
 11 "     -S      Modo seguro, usuarios con cuenta propia\n"
 12 "     -p senda Especificación de la senda al elemento inicial\n"

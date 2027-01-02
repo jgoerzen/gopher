@@ -85,6 +85,13 @@ char   *strcasestr(char *inputline, char *match);
 #endif
 char   *skip_whitespace(char *);
 
+/* Like tolower() and strcasecmp(), but only for ASCII.  In a Turkish locale
+   the others don't match "I" and "i", so use these for anything that isn't
+   text from a user. */
+int    ASCIItolower(int c);
+int    ASCIIcasecmp(const char *a, const char *b);
+int    ASCIIncasecmp(const char *a, const char *b, size_t len);
+
 /*
  * Mark a case that's meant to fall through, for compilers that warn about it
  */

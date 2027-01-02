@@ -109,6 +109,16 @@ void    RCMAtoFile(RCMAarray *rcma, FileIO *fio);
  * General gopherrc stuff.
  */
 
+/* A line for HostCharset.  The port is 0 if the line is for all of them, and
+   the set is NULL if we don't support it. */
+struct hostset_struct {
+     char         *host;
+     int          port;
+     char         *name;
+     const CHRset *set;
+     struct hostset_struct *next;
+};
+
 struct RC_struct {
      RCMAarray    *commands;
      GopherDirObj *Bookmarks;
@@ -116,6 +126,12 @@ struct RC_struct {
 
      boolean      SearchBolding;
      boolean      ANSIprinter;
+
+     /* The name of the character set for text that isn't UTF-8.  We keep one
+	that we don't support, since another client might. */
+     String       *Charset;
+
+     struct hostset_struct *Hostsets;
 
      boolean      ChangedDefs;
 };
@@ -137,7 +153,12 @@ typedef struct RC_struct RCobj;
 #define RCsetANSIprinter(a,b)   ((a)->ANSIprinter=(b))
 
 
+#define RCgetCharset(a)         (STRget((a)->Charset))
+
 RCobj  *RCnew(void);
+boolean RCsetCharset(RCobj *rc, const char *name);
+boolean RCsetHostset(RCobj *rc, const char *line);
+const CHRset *RCgetHostset(RCobj *rc, const char *host, int port);
 void    RCsetdefs(RCobj *rc);
 void    RCfromFile(RCobj *rc, FileIO *rcfio);
 void    RCtoFile(RCobj *rc);

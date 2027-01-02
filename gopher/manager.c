@@ -199,17 +199,18 @@ Draw_Banner(void)
 void
 Draw_Status(const char *textline)
 {
-     mvaddstr(LINES-1, 0, Gtxt("Press ",119));
+     move(LINES-1, 0);
+     (void) CURaddtext(stdscr, Gtxt("Press ",119), -1);
      standout();
      addstr("?");
      standend();
 
-     addstr(Gtxt(" for Help, ",57));
+     (void) CURaddtext(stdscr, Gtxt(" for Help, ",57), -1);
 
      standout();
      addstr("q");
      standend();
-     addstr(Gtxt(" to Quit",58));
+     (void) CURaddtext(stdscr, Gtxt(" to Quit",58), -1);
      
 #ifndef AUTOEXITONU
      if (iLevel != 0) {
@@ -217,25 +218,57 @@ Draw_Status(const char *textline)
 	  standout();
 	  addstr("u");
 	  standend();
-	  addstr(Gtxt(" to go up a menu",59));
+	  (void) CURaddtext(stdscr, Gtxt(" to go up a menu",59), -1);
      }
 #endif
      clrtoeol();
 
-     mvaddch(LINES-1,  COLS-(int) strlen(textline)-4, ' ');
-     addstr(textline);
+     mvaddch(LINES-1,  COLS-CURtextwidth(textline)-4, ' ');
+     (void) CURaddtext(stdscr, textline, -1);
 }
+
+/*
+ * Draw the title over a menu
+ */
+
+static void
+DrawMenuTitle(GopherDirObj *gd)
+{
+     char *title = CHRtodisplay(GDgetTitle(gd), NULL);
+
+     CURcenterline(CursesScreen, stdscr, title, TITLEPOS, COLS, FALSE);
+     free(title);
+}
+
+
+/*
+ * Skip at least this many columns of text that's for display
+ */
+
+static const char *
+SkipColumns(const char *text, int columns)
+{
+     int used;
+
+     text += CHRfit(text, CHRutf8, 0, columns, &used);
+     /* Don't stop in the middle of a wide character */
+     if (used < columns)
+	  text += CHRfit(text, CHRutf8, 0, columns - used + 1, NULL);
+     return(text);
+}
+
 
 void
 DisplayTitle(GopherObj *gs, int maxlength, boolean dogplus)
 {
      char type;
-     const char *c;
-     const char *d;
+     char *c;
+     char *d;
      int  m,n;
 
      type = GSgetType(gs);
-     d = GSgetTitle(gs);
+     d = CHRtodisplay(GSgetTitle(gs) == NULL ? "error" : GSgetTitle(gs),
+		      GSgetCharset(gs));
 
      if (GSisAsk(gs))
 	  maxlength -= 5;
@@ -276,21 +309,29 @@ DisplayTitle(GopherObj *gs, int maxlength, boolean dogplus)
      
      maxlength = max(maxlength, 0);
 
-     if (d==NULL)
-	  d = "error";
-     
-     if((m = (int) strlen(d)) <= maxlength)
-	  printw(" %s", d);
+     addch(' ');
+     if((m = CURtextwidth(d)) <= maxlength)
+	  (void) CURaddtext(stdscr, d, -1);
      else {
 	  /*** Cut out the middle bits **/
-	  if ((c = strchr(d, '/'))!=NULL && (maxlength > (c-d))) {
-	       n = (int) (c - d);
-	       printw(" %.*s..%s", n, d, d + (m + n - maxlength));
+	  n = maxlength;
+	  if ((c = strchr(d, '/'))!=NULL) {
+	       *c = '\0';
+	       n = CURtextwidth(d);
+	       *c = '/';
+	  }
+	  if (n < maxlength) {
+	       (void) CURaddtext(stdscr, d, n);
+	       addstr("..");
+	       (void) CURaddtext(stdscr, SkipColumns(d, m + n - maxlength),
+				 -1);
 	  } else {
 	       /** Trunc it.. **/
-	       printw(" %.*s..", maxlength, d);
+	       (void) CURaddtext(stdscr, d, maxlength);
+	       addstr("..");
 	  }
      }
+     free(d);
      
      switch(type)
      {
@@ -478,7 +519,7 @@ scline(int iOldGopher, int iNewGopher, GopherDirObj *gophersdir)
 #ifdef NOBANNER
 	standout();
 #endif
-	CURcenterline(CursesScreen, stdscr, GDgetTitle(gophersdir), TITLEPOS, COLS, FALSE);
+	DrawMenuTitle(gophersdir);
 #ifdef NOBANNER
 	standend();
 #endif
@@ -498,6 +539,22 @@ scline(int iOldGopher, int iNewGopher, GopherDirObj *gophersdir)
 
      return(iNewGopher);
 }
+
+/*
+ * Does the title have match in it?  match is text for display.
+ */
+
+static boolean
+TitleHas(GopherObj *gs, const char *match)
+{
+     char    *title = CHRtodisplay(GSgetTitle(gs), GSgetCharset(gs));
+     size_t  len;
+     boolean found = CHRcasestr(title, match, &len) != NULL;
+
+     free(title);
+     return(found);
+}
+
 
 /*
 ** This routine draws a numbered menu
@@ -538,7 +595,7 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 #ifdef NOBANNER
 	  standout();
 #endif
-	  CURcenterline(CursesScreen, stdscr, GDgetTitle(gd), TITLEPOS, COLS, FALSE);
+	  DrawMenuTitle(gd);
 #ifdef NOBANNER
 	  standend();
 #endif
@@ -676,9 +733,9 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 		* Start searching from next item
 		*/
 
+	       search2 = CHRlocaltodisplay(search1);
 	       for (i=iItem; i < numitems && sfound==0; i++) {
-		    search2 = GSgetTitle(GDgetEntry(gd, i));
-		    if (strcasestr(search2, search1) != NULL ) {
+		    if (TitleHas(GDgetEntry(gd, i), search2)) {
 			 iNewItem = i+1;
 			 sfound = 1;
 		    }
@@ -688,12 +745,12 @@ GetMenu(GopherDirObj *gd, int *typedchar, boolean redisplay)
 	       */
 
                for ( i= 0 ; i < iItem && sfound==0;i++)  {
-                       search2 = GSgetTitle(GDgetEntry(gd,i));
-                       if (strcasestr(search2,search1) != NULL ) {
+                       if (TitleHas(GDgetEntry(gd,i), search2)) {
                                iNewItem = i+1;
                                sfound = 1;
                        }
                }
+	       free(search2);
 	       if (sfound == 0) {
 		    search1[0] = '\0';
 		    Debugmsg("GetMenu beep search\r\n")

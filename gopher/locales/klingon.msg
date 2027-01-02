@@ -26,7 +26,7 @@ $
 $ Help for command line
 $ 
 
-9 "lo'meH: %s [-sSbDr] [-T Segh] [-p He] [-t pong] [De' nobwI' pong] [De'wI' lojmItHey]\n"
+9 "lo'meH: %s [-sSbDru] [-T Segh] [-p He] [-t pong] [De' nobwI' pong] [De'wI' lojmItHey]\n"
 10 "     -s      Hung mIw, patlh ghajbe'bogh lo'wI'\n"
 11 "     -S      Hung mIw, patlh ghajbogh lo'wI'\n"
 12 "     -p He   jabbI'ID wa'DIch SuqmeH Hevam ghoSlu'nIS\n"

@@ -4,6 +4,8 @@ Build with AddressSanitizer to catch overflows that might not show otherwise.
 """
 import pytest
 
+from conftest import GOPHER_UTF8
+
 
 def shown(title, width):
     """Return the text that the client shows for title."""
@@ -43,3 +45,57 @@ def test_dialog_title(server, start_client, columns, length):
     client.expect(b"Choose a download method")
     client.send(b"\x07")
     client.expect(b"Page: 1/1")
+
+
+def test_escape(server, start_client):
+    """A server can't send escape sequences to the terminal."""
+    text = b"a\x1b[7;5mb\x01c\x7fd\x0ee"
+    server.menu((b"1" + text, b"/m"))
+    server.items[b"/m"] = b"0x" + text + b"\t/f\t127.0.0.1\t%d\r\n.\r\n" % (
+        server.port)
+    server.items[b"/f"] = text + b"\r\n.\r\n"
+    client = start_client()
+    for done in (b"x", b"100%"):
+        client.send(b"\r")
+        client.expect(done)
+    client.drain(0.3)
+    for bad in (b"\x1b[7;5m", b"b\x01c", b"c\x7fd", b"d\x0ee"):
+        assert bad not in client.raw
+    assert client.raw.count(b"a^[[7;5mb^Ac^?d^Ne") >= 3
+
+
+@pytest.mark.parametrize("text", [
+    b"a\x9b7;5mb\x80\x9fc", b"a\xc2\x9b7;5mb\xc2\x80\xc2\x9fc"],
+    ids=["bytes", "utf-8"])
+def test_escape_byte(server, start_client, text):
+    """The byte 0x9B can start an escape sequence, too."""
+    server.menu((b"1" + text, b"/m"))
+    server.items[b"/m"] = b"0x" + text + b"\t/f\t127.0.0.1\t%d\r\n.\r\n" % (
+        server.port)
+    server.items[b"/f"] = text + b"\r\n.\r\n"
+    client = start_client()
+    for done in (b"x", b"100%"):
+        client.send(b"\r")
+        client.expect(done)
+    client.drain(0.3)
+    assert client.raw.count(b"7;5mb") >= 3
+    for bad in (b"\x80", b"\x9b", b"\x9f"):
+        assert bad not in client.raw
+    if not GOPHER_UTF8:
+        shown = text.replace(b"\x9b", b"~[").replace(b"\x80", b"~@")
+        assert client.raw.count(shown.replace(b"\x9f", b"~_")) >= 3
+
+
+@pytest.mark.skipif(GOPHER_UTF8, reason="built with UTF-8 support")
+def test_wide_bytes(server, start_client):
+    """Without UTF-8 support, these bytes take two columns."""
+    server.menu((b"0a/" + b"\x80" * 60 + b"end", b"/f"),
+                (b"0" + b"\x80" * 60, b"/f"), (b"0next", b"/f"))
+    client = start_client()
+    client.drain(0.3)
+    first, second, third = [line.rstrip() for line in client.rows()
+                            if "]  " in line][:3]
+    assert "]  a..~@" in first or "]  a..@" in first
+    assert first.endswith("~@end") and len(first) <= 80
+    assert second.endswith("~@..") and len(second) <= 80
+    assert third.endswith("next")

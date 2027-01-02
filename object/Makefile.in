@@ -12,7 +12,8 @@ OBJS	= STRstring.o GDgopherdir.o GSgopherobj.o \
 	  DAarray.o   VIews.o       BLblock.o \
 	  Sockets.o   util.o        compatible.o \
 	  url.o       Debug.o \
-	  fileio.o    Locale.o      BUFcopy.o
+	  fileio.o    Locale.o      BUFcopy.o \
+	  CHRset.o
 
 
 TARGET	= libgopher.a libgopher.so.0.1

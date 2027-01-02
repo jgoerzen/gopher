@@ -671,7 +671,7 @@ strcasestr(char *inputline, char *match)
      inlen = strlen(inputline);
 
      for(i=0; i<inlen; i++) {
-	  if (strncasecmp(inputline+i, match, matchlen)==0)
+	  if (ASCIIncasecmp(inputline+i, match, (size_t) matchlen)==0)
 	       return(inputline+i);
      }
 
@@ -679,6 +679,36 @@ strcasestr(char *inputline, char *match)
 }
 
 #endif
+
+/*
+ * Compare ASCII text regardless of case in any locale
+ */
+
+int
+ASCIItolower(int c)
+{
+     return((c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c);
+}
+
+int
+ASCIIncasecmp(const char *a, const char *b, size_t len)
+{
+     int x = 0, y = 0;
+
+     for (; len > 0 && x == y; len--, a++, b++) {
+	  x = ASCIItolower((unsigned char) *a);
+	  y = ASCIItolower((unsigned char) *b);
+	  if (x == '\0')
+	       break;
+     }
+     return(x - y);
+}
+
+int
+ASCIIcasecmp(const char *a, const char *b)
+{
+     return(ASCIIncasecmp(a, b, strlen(a) + 1));
+}
 
 /*
  * Iterate over a string, return a pointer to the next character

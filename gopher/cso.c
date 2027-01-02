@@ -109,10 +109,12 @@ CSOfieldname(char *line)
 
 /*
  * Make a query from the user's answers, with one condition for each word
+ *
+ * Returns FALSE after an error.
  */
 
-static void
-CSOquery(String *query, char **fields, char **responses)
+static boolean
+CSOquery(String *query, char **fields, char **responses, GopherObj *gs)
 {
      int  i;
      char *words, *word;
@@ -120,7 +122,8 @@ CSOquery(String *query, char **fields, char **responses)
      STRset(query, "query ");
 
      for (i = 0; fields[i] != NULL; i++) {
-	  words = STRdupl(responses[i]);
+	  if ((words = ServerText(responses[i], gs)) == NULL)
+	       return(FALSE);
 	  for (word = strtok(words, " "); word != NULL;
 	       word = strtok(NULL, " ")) {
 	       STRcat(query, fields[i]);
@@ -130,6 +133,7 @@ CSOquery(String *query, char **fields, char **responses)
 	  }
 	  free(words);
      }
+     return(TRUE);
 }
 
 
@@ -215,14 +219,16 @@ do_cso(GopherStruct *ZeGopher)
 	       break;
 	  }
 
-	  if (CURRequest(CursesScreen, GSgetTitle(ZeGopher),
+	  if (CURRequest(CursesScreen, DisplayedTitle(ZeGopher),
 			 (const char *const *) Fields, Responses) < 0)
 	       break;
      
 	  Draw_Status(Gtxt("Searching...",143));
 	  refresh();
 
-	  CSOquery(query, Fields, Responses);
+	  /* The user can change the answers after an error */
+	  if (!CSOquery(query, Fields, Responses, ZeGopher))
+	       continue;
 	  cp = STRget(query);
 	  if (cp == NULL || strcmp(cp, "query ") == 0)
 	       break;

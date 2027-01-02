@@ -263,7 +263,7 @@ Download_file(GopherObj *gs)
 	  return;
      }
 
-     choice = CURChoice(CursesScreen, GSgetTitle(gs), DLnames, 
+     choice = CURChoice(CursesScreen, DisplayedTitle(gs), DLnames, 
 			Gtxt("Choose a download method",74), -1);
      
      if (choice == -1)
@@ -275,10 +275,11 @@ Download_file(GopherObj *gs)
      if (name != NULL)
 	  name = strrchr(name, '/');
      if (name != NULL)
-	  name++;
-     else if ((name = GSgetTitle(gs)) == NULL)
-	  name = "";
-     snprintf(tmpfilename, sizeof(tmpfilename), "%s", name);
+	  cp = LocalName(name + 1, HostCharset(gs));
+     else
+	  cp = LocalName(DisplayedTitle(gs), NULL);
+     snprintf(tmpfilename, sizeof(tmpfilename), "%s", cp);
+     free(cp);
 
 #ifdef VMS
      VMSfile(tmpfilename);

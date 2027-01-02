@@ -6,6 +6,9 @@
 #ifndef PAGER_H
 #define PAGER_H 1
 
+/* The file that the pager shows */
+typedef struct PagerText_struct PagerText;
+
 void PagerHelp(CursesObj *cur);
 void PagerInitGlobals(void);
 void PagerTitles(CursesObj *cur, GopherObj *gs, long totalbytes);
@@ -14,12 +17,10 @@ int PagePosRealloc(void);
 void PagePosFree(void);
 void PagerPercent(long bytes, long totalbytes);
 void PagerParseSearchstring(void);
-void PagerPrintLine(char *inputline);
-void PagerSeekPage(FILE *thefile, int gotopage, long *bytecount);
-void PagerNextPage(CursesObj *cur, FILE *thefile, char *theline, 
-                   long *bytecount, long totalbytes);
-boolean PagerSearch(FILE *thefile, char *theline, long *bytecount,
-                    char *search);
+void PagerPrintLine(PagerText *text);
+void PagerSeekPage(PagerText *text, int gotopage);
+void PagerNextPage(CursesObj *cur, PagerText *text, long totalbytes);
+boolean PagerSearch(PagerText *text, const char *search);
 void PagerBuiltin(CursesObj *cur, GopherObj *gs);
 
 #endif /* PAGER_H */

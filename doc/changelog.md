@@ -3,6 +3,68 @@
 This file lists changes starting with Gopher 4.0.0.  See `debian/changelog`
 for the changes in earlier releases.
 
+# Gopher 4.1.0
+
+NOT YET RELEASED
+
+Gopher 4.1.0 primarily adds support for UTF-8.
+
+## Security fixes
+
+- On NetBSD, text from a server could send escape sequences to your terminal,
+  which can change its settings or what you see.  Other systems aren't affected,
+  since their curses library renders control characters textually.  The UTF-8
+  support on NetBSD fixes this itself, and a direct fix that is relevant for
+  non-UTF-8 builds was also applied. (old)
+
+## Behavior changes
+
+- The client now uses the locale from `LC_ALL`, `LC_CTYPE`, or `LANG` to decide
+  what your terminal can show.  If none of them is set, or you use the C locale,
+  text that isn't ASCII shows up as similar ASCII characters or as `?`, where
+  before the bytes went to the terminal as they were.  Most modern users should
+  et `LANG` to a locale with UTF-8, such as `en_US.UTF-8`, or run `gopher -u`.
+
+- What you type in a search or a form is sent in UTF-8, even if your locale has
+  another character set.  For a server that wants something else, add a
+  `HostCharset` line to `~/.gopherrc`.
+
+- An older client drops the new `Charset` and `HostCharset` lines when it
+  writes `~/.gopherrc`.
+
+- Gopher needs a curses library with wide characters, such as `ncursesw`, for
+  UTF-8 support.  Without one, or if you pass `--disable-utf8` to `configure`,
+  you get a client that works as before.
+
+## New features
+
+- Menus, documents, forms, and everything else now show UTF-8 text correctly,
+  including wide characters such as Japanese and emoji.  You can also type it,
+  search for it, and use it in file names.
+
+- Text in ISO-8859-1 from older servers now shows correctly in any locale.  The
+  client can usually differentiate it from UTF-8 automatically.  Unlike HTTP,
+  the Gopher protocol has no character set indication, so this is an imperfect
+  guess.
+
+- For situations where we can't guess correctly, the `Charset` and `HostCharset`
+  lines in `~/.gopherrc` set another character set, such as KOI8-R, for all
+  servers or for one.  `Charset` is also in the menu of the `O` command.
+
+- The new option `-u` causes local UTF-8 interaction even if your locale says
+  something else.
+
+## Bugs Fixed
+
+- Fixed lines with tabs in the pager, which were too long for the screen and
+  pushed the rest of the page out of place.  (old)
+
+- Fixed the pager showing an empty line after each line that's as wide as the
+  screen, and losing the rest of a line that has a NUL byte.  (old)
+
+- Fixed the columns of the `=` command, and the missing language code, for a
+  language that the client doesn't have a name for.  (old)
+
 # Gopher 4.0.0
 
 December 28, 2026

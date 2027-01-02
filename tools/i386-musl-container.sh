@@ -13,7 +13,7 @@
 #   P="$PWD/.ci-cache/musl-libs"
 #   tools/i386-musl-container.sh ./configure \
 #     CC="musl-gcc -static -L$P/lib" \
-#     CFLAGS="-O2 -march=i486 -I$P/include -I$P/include/ncurses"
+#     CFLAGS="-O2 -march=i486 -I$P/include -I$P/include/ncursesw"
 #   tools/i386-musl-container.sh make
 #   tools/check-i486-insns.sh gopher/gopher
 #

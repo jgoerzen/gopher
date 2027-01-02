@@ -37,7 +37,7 @@ $ Help for command line
 $ 
 
 $ --- some problems here with \n
-$ 9 "Aufruf: %s [-sSbDr] [-T typ] [-p pfad] [-t titel] [hostname port]+\n"
+$ 9 "Aufruf: %s [-sSbDru] [-T typ] [-p pfad] [-t titel] [hostname port]+\n"
 $ 10 "     -s      Sicherer Modus, Benutzer ohne eigenen Zugang\n"
 $ 11 "     -S      Sicherer Modus, Benutzer mit eigenem Zugang\n"
 $ 12 "     -p pfad Pfadangabe zum Anfangsartikel\n"

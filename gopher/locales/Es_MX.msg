@@ -31,7 +31,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Utilice: %s [-sSbDr] [-T tipo] [-p ruta] [-t titulo] [hostname puerto]+\n"
+9 "Utilice: %s [-sSbDru] [-T tipo] [-p ruta] [-t titulo] [hostname puerto]+\n"
 10 "     -s      Modo seguro, usuarios sin cuenta propia\n"
 11 "     -S      Modo seguro, usuarios con cuenta propia\n"
 12 "     -p ruta Especificación de la ruta al elemento inicial\n"

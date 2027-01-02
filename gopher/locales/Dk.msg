@@ -29,7 +29,7 @@ $
 $ Help for command line 
 $ 
 
-9 "Anvendelse: %s [-sSbDr] [-T type] [-p sti] [-t titel] [vært port]+\n"
+9 "Anvendelse: %s [-sSbDru] [-T type] [-p sti] [-t titel] [vært port]+\n"
 10 "     -s        Sikker modus, brugere uden egen konto\n"
 11 "     -S        Sikker modus, brugere med egen konto\n"
 12 "     -p sti    Sti til første objekt\n"

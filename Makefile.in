@@ -194,6 +194,7 @@ UNIT_TESTS = tests/unit/bin/test_daarray \
 	tests/unit/bin/test_strstring \
 	tests/unit/bin/test_views \
 	tests/unit/bin/test_bufcopy \
+	tests/unit/bin/test_chrset \
 	tests/unit/bin/test_gopherobj \
 	tests/unit/bin/test_alloc \
 	tests/unit/bin/test_sockets

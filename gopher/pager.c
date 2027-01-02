@@ -115,16 +115,26 @@
    never get to the end of the file. */
 #define PAGELINES max(LINES - 4, 1)
 
-/** Argv/argc for searched words.. **/
-static char *words[50];   
+/** Argv/argc for searched words, which are text for display.. **/
+#define MAXWORDS 40
+static char *words[MAXWORDS];
 static int  wordcount = 0;
 
-/** Optional search string **/
+/** Optional search string, as the user typed it and for display **/
 static char *slashstring = NULL;
+static char *slashdisplay = NULL;
+
+/* A page can start in the middle of a line of the file, so we need to remember
+   the character set of that line along with the place.  It's NULL at the start
+   of a line. */
+typedef struct {
+     long         bytecount;
+     const CHRset *set;
+} PagerPosition;
 
 /** bytecount positions for each page..  (non-dynamic.. yet...) **/
 /* static int  positions[4000]; */  /** Bad programmer **/
-static long *positions = NULL;  /* not-so-bad programmer */
+static PagerPosition *positions = NULL;  /* not-so-bad programmer */
 static int  currentpage;
 static int  pos_max;
 
@@ -162,6 +172,8 @@ PagerInitGlobals(void)
      wordcount = 0;
      if (slashstring != NULL)
 	  *slashstring = '\0';
+     free(slashdisplay);
+     slashdisplay = NULL;
 }
 
 
@@ -170,7 +182,7 @@ PagerTitles(CursesObj *cur, GopherObj *gs, long totalbytes)
 {
      int  i, fluff_len, room;
      long k_bytes, k;
-     const char *cp;
+     char *title;
 
      k_bytes = totalbytes/1024;
 
@@ -184,17 +196,9 @@ PagerTitles(CursesObj *cur, GopherObj *gs, long totalbytes)
      for (k = k_bytes; k >= 10; k /= 10)
 	  fluff_len++;
      room = max(COLS - fluff_len, 0);
-     cp = GSgetTitle(gs);
-     if (cp == NULL)
-	  cp = "";
-     if (strlen(cp) <= (size_t) room) {
-       waddstr(stdscr, cp);
-     } else {
-       for(i = 0; i < room - 3; i++) {
-	 waddch(stdscr, (unsigned char) *cp++);
-       }
-       waddstr(stdscr, "...");
-     }
+     title = CHRtodisplay(GSgetTitle(gs), GSgetCharset(gs));
+     CURadddots(stdscr, title, room);
+     free(title);
      wboldend(stdscr);
 
      wprintw(stdscr, " (%ldk)", k_bytes);
@@ -225,16 +229,30 @@ PagerTitles(CursesObj *cur, GopherObj *gs, long totalbytes)
      CURbutton(cur, stdscr, Gtxt("Return to Menu: u",134), FALSE);
 }
 
-/* Size of the line buffer, since COLS changes when the user resizes the
-   terminal */
-static int linesize;
+/* We look at up to this many bytes of a line to find its character set */
+#define LOOKAHEAD 8192
+#define DATASIZE  (LOOKAHEAD * 4)
+
+/* The file that we show, and the last line for the screen that we read */
+struct PagerText_struct {
+     FILE          *file;
+     PagerPosition pos;			/* What comes after the line */
+     char          data[DATASIZE];	/* From the file, starting at pos */
+     size_t        start, len;
+     boolean       eof;
+     const CHRset  *hostset;		/* For the server, or NULL */
+     const CHRset  *set;		/* Character set of the line */
+     char          line[LOOKAHEAD + 1];	/* The line, and what comes after it */
+     size_t        linelen;		/* All of that */
+     size_t        shown;		/* The part for this line */
+};
 
 int PagePosAlloc(void)
 {
   size_t MallocSize;
 
-  MallocSize = sizeof(long) * PosIncrement;
-  positions = (long *) malloc(MallocSize);
+  MallocSize = sizeof(PagerPosition) * PosIncrement;
+  positions = (PagerPosition *) malloc(MallocSize);
   if (!positions)
     return(FALSE);
   else {
@@ -246,12 +264,12 @@ int PagePosAlloc(void)
 
 int PagePosRealloc(void)
 {
-  long *temp = NULL;  /* in case realloc fails */
+  PagerPosition *temp = NULL;  /* in case realloc fails */
   size_t MallocSize;
 
-  MallocSize = sizeof(long) * ((size_t) pos_max + PosIncrement);
+  MallocSize = sizeof(PagerPosition) * ((size_t) pos_max + PosIncrement);
   temp = positions;
-  positions = (long *) realloc(positions, MallocSize);
+  positions = (PagerPosition *) realloc(positions, MallocSize);
   if(!positions) {
     positions = temp;
     return(FALSE);
@@ -265,6 +283,7 @@ int PagePosRealloc(void)
 void PagePosFree(void)
 {
   if(positions) free(positions);
+  positions = NULL;
 }
 
 
@@ -285,6 +304,9 @@ PagerPercent(long bytes, long totalbytes)
 	  waddch(stdscr, ' ');
 }
 
+/* What's between the search terms */
+#define WORDSPACE " \t\r\n\v\f"
+
 /*
  * Turn the search terms into a argv style thing..
  */
@@ -292,136 +314,298 @@ PagerPercent(long bytes, long totalbytes)
 void
 PagerParseSearchstring(void)
 {
-     char *MungeSearchstr = Searchstring;
-     int  numchars;
-     char theline[256];
+     char   *display, *cp, *theword;
+     size_t numchars;
 
      wordcount = 0;
 
      if (Searchstring == NULL)
 	  return;
 
-     while (isspace((unsigned char) *MungeSearchstr)) /** Strip off spaces **/
-	  MungeSearchstr++;
-	  
-     for (wordcount=0; wordcount<40; wordcount++) {
-	  
+     display = CHRlocaltodisplay(Searchstring);
+
+     /* Don't use isspace(), since it can be TRUE for a part of a character */
+     for (cp = display; wordcount < MAXWORDS; cp += numchars) {
 	  /** Strip off spaces **/
-	  while (isspace((unsigned char) *MungeSearchstr))
-	       MungeSearchstr++;
-	  
-	  numchars = sreadword(MungeSearchstr, theline, 40);
-	  MungeSearchstr += numchars;
-	  
+	  cp += strspn(cp, WORDSPACE);
+	  numchars = strcspn(cp, WORDSPACE);
 	  if (numchars == 0)
 	       break;
-	  
-	  if (strcasecmp(theline, "and")==0 ||
-	      strcasecmp(theline, "or")==0 ||
-	      strcasecmp(theline, "not")==0) {
-	       wordcount--;
-	  } else {
-	       if (words[wordcount] != NULL)
-		    free(words[wordcount]);
-	       
-	       words[wordcount] = STRdupl(theline);
+
+	  theword = (char *) STRalloc(NULL, numchars + 1);
+	  memcpy(theword, cp, numchars);
+	  theword[numchars] = '\0';
+
+	  if (ASCIIcasecmp(theword, "and")==0 ||
+	      ASCIIcasecmp(theword, "or")==0 ||
+	      ASCIIcasecmp(theword, "not")==0)
+	       free(theword);
+	  else {
+	       free(words[wordcount]);
+	       words[wordcount++] = theword;
 	  }
      }
+     free(display);
 }
 
 
 
-void
-PagerPrintLine(char *inputline)
+/* Draw the first len bytes of text, and return the rest */
+static char *
+PagerAddpart(char *text, size_t len)
 {
-     int lowwordnum = -1, i;
-     char *cp, *lowword;
-     int wlen;
+     char saved = text[len];
+
+     text[len] = '\0';
+     (void) CURaddtext(stdscr, text, -1);
+     text[len] = saved;
+     return(text + len);
+}
+
+
+/* Is this the start of a character in UTF-8, or the end of one? */
+#define UTF8START(c) (((unsigned char) (c) & 0xC0) == 0xC0)
+#define UTF8MORE(c)  (((unsigned char) (c) & 0xC0) == 0x80)
+
+/* Leave out a character at the end if it might not be whole */
+static size_t
+PagerWhole(const char *data, size_t len)
+{
+     size_t cut = len;
+
+     while (cut > 0 && len - cut < 3 && UTF8MORE(data[cut - 1]))
+	  cut--;
+     if (cut > 0 && UTF8START(data[cut - 1]))
+	  return(cut - 1);
+     return(len);
+}
+
+
+/*
+ * Get the line for display.  With a search string, this has some of what comes
+ * after the line too, since the match can go on in the next one.  Puts the
+ * length of the line itself in *len.
+ */
+
+static char *
+PagerDisplay(PagerText *text, const char *search, size_t *len)
+{
+     char   *display, *more, saved;
+     size_t end = text->shown;
+
+     saved = text->line[end];
+     text->line[end] = '\0';
+     display = CHRtodisplay(text->line, text->set);
+     text->line[end] = saved;
+     *len = strlen(display);
+
+     if (search == NULL || end == text->linelen)
+	  return(display);
+
+     /* Upper and lower case can have different sizes, and there can be marks
+	on the last character */
+     end += min(text->linelen - end, strlen(search) * 4 + 16);
+     if (end < text->linelen && text->set == CHRutf8)
+	  end = max(PagerWhole(text->line, end), text->shown);
+     saved = text->line[end];
+     text->line[end] = '\0';
+     more = CHRtodisplay(text->line, text->set);
+     text->line[end] = saved;
+     free(display);
+     return(more);
+}
+
+
+void
+PagerPrintLine(PagerText *text)
+{
+     int    i;
+     char   *display, *start, *end;
+     const char *cp, *lowword;
+     size_t len, wlen;
 
      /** Just print it if no search terms **/
-     if ((wordcount  == 0 &&
-	  (slashstring == NULL || *slashstring == '\0')) ||
+     if ((wordcount  == 0 && slashdisplay == NULL) ||
 	 RCsearchBolding(GlobalRC) == FALSE) {
-	  waddstr(stdscr, inputline);
+	  display = PagerDisplay(text, NULL, &len);
+	  (void) CURaddtext(stdscr, display, -1);
+	  free(display);
 	  return;
      }
 
+     display = start = PagerDisplay(text, slashdisplay, &len);
+     end = display + len;
+
      /** Find the first word in the line **/
 
-     while (*inputline!='\0') {
-	  lowword = NULL;
+     while (start < end) {
+	  lowword = end;
+	  wlen = 0;
 
-	  if (slashstring != NULL && *slashstring != '\0')
-	       cp = strcasestr(inputline, slashstring);
-	  else 
-	       cp = NULL;
-
-	  if (cp != NULL) {
-	       lowword    = cp;
-	       lowwordnum = -1;
+	  if (slashdisplay != NULL) {
+	       cp = CHRcasestr(start, slashdisplay, &len);
+	       if (cp != NULL && cp < lowword) {
+		    lowword = cp;
+		    wlen = len;
+	       }
 	  }
 
 	  for (i=0; i< wordcount; i++) {
-	       cp = strcasestr(inputline, words[i]);
-	       if (cp != NULL)
-		    if (cp < lowword || lowword == NULL) {
-			 lowword = cp;
-			 lowwordnum = i;
-		    }
+	       cp = CHRcasestr(start, words[i], &len);
+	       if (cp != NULL && cp < lowword) {
+		    lowword = cp;
+		    wlen = len;
+	       }
 	  }
 
-	  if (lowword == NULL) {
-	       /** No search terms, spit it out **/
-	       waddstr(stdscr, inputline);
-	       return;
-	  }
-	  else {
-	       /** add non bolded stuff **/
-	       for (cp = inputline; cp < lowword; cp++)
-		    waddch(stdscr, (unsigned char) *cp);
-	       
-	       inputline = lowword;
-	       
-	       /*** Bolded stuff ***/
+	  /** add non bolded stuff **/
+	  start = PagerAddpart(start, (size_t) (lowword - start));
+
+	  /*** Bolded stuff ***/
+	  if (start < end) {
 	       standout();
-	       if (lowwordnum == -1)
-		    wlen = (int) strlen(slashstring);
-	       else
-		    wlen = (int) strlen(words[lowwordnum]);
-
-	       for (cp = inputline; cp < inputline + wlen; cp++)
-		    waddch(stdscr, (unsigned char) *cp);
-	       inputline += wlen;
-
+	       start = PagerAddpart(start, min(wlen, (size_t) (end - start)));
 	       standend();
 	  }
      }
+     free(display);
 }
 
 
 void
-PagerSeekPage(FILE *thefile, int gotopage, long *bytecount)
+PagerSeekPage(PagerText *text, int gotopage)
 {
      if (gotopage < currentpage) {
-	  fseek(thefile, positions[gotopage], 0);
-	  *bytecount = positions[gotopage];
+	  fseek(text->file, positions[gotopage].bytecount, 0);
+	  text->pos   = positions[gotopage];
+	  text->start = text->len = 0;
+	  text->eof   = FALSE;
 	  currentpage = gotopage;
      }
 }
 
+#if !(defined(VMS) && defined(VMSRecords))
 
-void
-PagerNextPage(CursesObj *cur, FILE *thefile, char *theline,
-	      long *bytecount, long totalbytes)
+/* Make sure that we have LOOKAHEAD bytes, or the rest of the file */
+static void
+PagerFill(PagerText *text)
 {
-     int i;
-     char *cp = NULL;
-#ifdef VMS
-     boolean check_next_line = FALSE;
+     size_t got;
+
+     if (text->len >= LOOKAHEAD || text->eof)
+	  return;
+
+     memmove(text->data, text->data + text->start, text->len);
+     text->start = 0;
+     got = fread(text->data + text->len, 1, DATASIZE - text->len, text->file);
+     if (got < DATASIZE - text->len)
+	  text->eof = TRUE;
+     text->len += got;
+}
 #endif
 
+
+/*
+ * Read the text for one line of the screen.  Returns FALSE at the end of the
+ * file.
+ */
+
+static boolean
+PagerReadLine(PagerText *text)
+{
+#if defined(VMS) && defined(VMSRecords)
+     static boolean check_next_line = FALSE;
+     boolean skip;
+
+     do {
+	  if (fgets(text->line, min(COLS + 1, LOOKAHEAD), text->file) == NULL)
+	       return(FALSE);
+	  text->pos.bytecount = ftell(text->file);
+	  skip = check_next_line && strcmp(text->line, "\n") == 0;
+	  check_next_line = FALSE;
+     } while (skip);
+
+     if (strlen(text->line) == COLS && text->line[COLS-1] != '\n')
+	  check_next_line = TRUE;
+
+     ZapCRLF(text->line);
+     text->set = (text->hostset == NULL) ? CHRgetfallback() : text->hostset;
+     text->linelen = text->shown = strlen(text->line);
+#else
+     const char *data, *end, *next;
+     size_t     i, len, used;
+     boolean    newline;
+
+     PagerFill(text);
+     if (text->len == 0)
+	  return(FALSE);
+
+     data    = text->data + text->start;
+     len     = min(text->len, (size_t) LOOKAHEAD);
+     end     = (const char *) memchr(data, '\n', len);
+     newline = end != NULL;
+     if (newline)
+	  len = (size_t) (end - data);
+
+     if (text->pos.set == NULL && text->hostset != NULL)
+	  text->pos.set = text->hostset;
+     if (text->pos.set == NULL)
+	  text->pos.set = CHRtextset(data, len, newline ||
+				     (text->eof && len == text->len));
+     text->set = text->pos.set;
+
+     /* Only copy what can be on a line, and a few words after that.  There's
+	always something left of a longer line. */
+     used = (size_t) COLS * 8 + 512;
+     if (len > used || !newline) {
+	  if (len > used)
+	       newline = FALSE;
+	  len = min(len, used);
+	  if (text->set == CHRutf8 && !(text->eof && len == text->len))
+	       len = PagerWhole(data, len);
+     }
+
+     for (i = 0; i < len; i++)
+	  text->line[i] = (char) (data[i] == '\0' ? ' ' : data[i]);
+     used = len;
+     if (len > 0 && text->line[len - 1] == '\r' &&
+	 (newline || (text->eof && len == text->len)))
+	  len--;
+     text->line[len] = '\0';
+     text->linelen   = len;
+
+     text->shown = CHRfit(text->line, text->set, 0, COLS, NULL);
+     if (text->shown == 0 && len > 0) {
+	  /* Not even one character fits */
+	  next = text->line;
+	  if (text->set == CHRutf8)
+	       (void) CHRnext(&next);
+	  else
+	       next++;
+	  text->shown = (size_t) (next - text->line);
+     }
+
+     if (text->shown < len)
+	  used = text->shown;
+     else if (newline) {
+	  used++;
+	  text->pos.set = NULL;
+     }
+     text->start += used;
+     text->len   -= used;
+     text->pos.bytecount += (long) used;
+#endif
+     return(TRUE);
+}
+
+
+void
+PagerNextPage(CursesObj *cur, PagerText *text, long totalbytes)
+{
+     int i;
+
      /** Save current bytecount position **/
-     positions[currentpage++] = *bytecount;
+     positions[currentpage++] = text->pos;
      if(currentpage == pos_max)
        if(!PagePosRealloc()) {
 	 CursesErrorMsg(Gtxt("Sorry, can't display this file",148));
@@ -432,29 +616,14 @@ PagerNextPage(CursesObj *cur, FILE *thefile, char *theline,
 
      /* Display a screen of text */
      for (i=0; i<PAGELINES; i++) {
-	  cp = fgets(theline, min(COLS + 1, linesize), thefile);
-	  if (cp == NULL)
+	  if (!PagerReadLine(text))
 	       break;
-#if defined(VMS) && defined(VMSRecords)
-	  *bytecount = ftell(thefile);
- 	  if (check_next_line == TRUE) {
- 	      check_next_line = FALSE;
- 	      if (strlen(cp) == 1 && cp[0] == '\n')
- 	          goto read_again;
- 	  }
- 	  if (strlen(cp) == COLS && cp[COLS-1] != '\n')
- 	      check_next_line = TRUE;
 
-#else
-	  *bytecount += (long) strlen(theline);
-#endif
-
-	  ZapCRLF(theline);
 	  /** Bold the terms... **/
 
 	  wmove(stdscr, i+2, 0);
 	  wclrtoeol(stdscr);
-	  PagerPrintLine(theline);
+	  PagerPrintLine(text);
      }
      while (i<PAGELINES) {
 	  wmove(stdscr, i+2, 0);
@@ -469,7 +638,7 @@ PagerNextPage(CursesObj *cur, FILE *thefile, char *theline,
      waddstr(stdscr, "  ");
      CURbutton(cur, stdscr, Gtxt("Exit: u",86), FALSE);
      waddstr(stdscr, "  ");
-     if (*bytecount != totalbytes) {
+     if (text->pos.bytecount != totalbytes) {
           CURbutton(cur, stdscr, Gtxt("PageDown: Space",116), FALSE);
           waddstr(stdscr, "  ");
      }
@@ -477,50 +646,46 @@ PagerNextPage(CursesObj *cur, FILE *thefile, char *theline,
           CURbutton(cur, stdscr, Gtxt("PageUp: b",117), FALSE);
 }
 
+/* Does the text that the user searches for start in this line? */
+static boolean
+PagerMatch(PagerText *text, const char *search)
+{
+     size_t     end, len;
+     char       *display = PagerDisplay(text, search, &end);
+     const char *cp = CHRcasestr(display, search, &len);
+     boolean    found = cp != NULL && cp < display + end;
+
+     free(display);
+     return(found);
+}
+
 /*
  * Seek to the page with the specific search term...
  */
 
 boolean
-PagerSearch(FILE *thefile, char *theline, long *bytecount, char *search)
+PagerSearch(PagerText *text, const char *search)
 {
      int i;
-     char *cp = NULL;
-#ifdef VMS
-     boolean check_next_line = FALSE;
-#endif
-
+     boolean more = TRUE;
      
      do {
 	  /** Save current bytecount position **/
-	  positions[currentpage++] = *bytecount;
+	  positions[currentpage++] = text->pos;
 	  if(currentpage == pos_max)
 	    if(!PagePosRealloc()) {
 	      CursesErrorMsg(Gtxt("Sorry, can't display this file",148));
 	      return(FALSE);
 	    }
 	  for (i=0; i<PAGELINES; i++) {
-	       cp = fgets(theline, min(COLS + 1, linesize), thefile);
-	       if (cp == NULL)
+	       more = PagerReadLine(text);
+	       if (!more)
 		    break;
 	       
-#if defined(VMS) && defined(VMSRecords)
-	       *bytecount = ftell(thefile);
-	       if (check_next_line == TRUE) {
-	           check_next_line = FALSE;
-		   if (strlen(cp) == 1 && cp[0] == '\n')
-		       goto search_again;
-	       }
-	       if (strlen(cp) == COLS && cp[COLS-1] != '\n')
-	           check_next_line = TRUE;
-#else
-	       *bytecount += (long) strlen(theline);
-#endif
-	       
-	       if (strcasestr(cp, search) != NULL)
+	       if (PagerMatch(text, search))
 		    return(TRUE);
 	  }
-     } while (cp != NULL);
+     } while (more);
 
      return(FALSE);
 }
@@ -529,13 +694,12 @@ void
 PagerBuiltin(CursesObj *cur, GopherObj *gs)
 {
      int         ch;
-     FILE        *thefile;
-     char        *theline;
+     PagerText   *text;
      const char  *Dialogmess[3];
      char        command[RCCOMMANDSIZE];
      char        *newstring;
      boolean     done = FALSE;
-     long        bytecount = 0;
+     long        before;
      long        totalbytes = 0;
      int         savedpagenum;
      struct stat buf;
@@ -554,9 +718,9 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
      }
 
      /*** Initialize an array for the screen ... ***/
-     linesize = COLS + 1;
-     theline = (char *) STRalloc(NULL, (size_t) linesize);
-     *theline = '\0';
+     text = (PagerText *) STRalloc(NULL, sizeof(PagerText));
+     memset(text, 0, sizeof(PagerText));
+     text->hostset = HostCharset(gs);
 
      /* ftell() and fseek() can't go past a long. */
      if (stat(localfile, &buf) == 0)
@@ -568,21 +732,22 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
      PagerTitles(cur, gs, totalbytes);
      refresh();
 
-     thefile = fopen(localfile, "r");
+     text->file = fopen(localfile, "r");
 
-     if (thefile == NULL) {
+     if (text->file == NULL) {
 	  CursesErrorMsg(Gtxt("Cannot Open requested file..",71));
-	  if(theline) free(theline);
+	  free(text);
+	  PagePosFree();
 	  return;
      }
 
-     PagerNextPage(cur, thefile, theline, &bytecount, totalbytes);
+     PagerNextPage(cur, text, totalbytes);
 
      refresh();
 
      /* Get a keystroke */
      while (done==FALSE) {
-	  PagerPercent(bytecount, totalbytes);
+	  PagerPercent(text->pos.bytecount, totalbytes);
 	  refresh();
 
 	  ch = CURgetch(cur);
@@ -603,9 +768,8 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	  case ' ':
 	  case KEY_DOWN:
 	  case KEY_NPAGE:
-	       if (bytecount < totalbytes)
-	            PagerNextPage(cur, thefile, theline, &bytecount, 
-                         totalbytes);
+	       if (text->pos.bytecount < totalbytes)
+	            PagerNextPage(cur, text, totalbytes);
 	       break;
 
           case '\002':
@@ -613,26 +777,26 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	  case KEY_PPAGE:
 	  case 'b':
 	       if (currentpage > 1) {
-		    PagerSeekPage(thefile, currentpage-2, &bytecount);
-		    PagerNextPage(cur, thefile, theline, &bytecount, 
-                         totalbytes);
+		    PagerSeekPage(text, currentpage-2);
+		    PagerNextPage(cur, text, totalbytes);
 	       } 
                break;
 
           case '^':
                if (currentpage > 1) {
-                    PagerSeekPage(thefile, 0, &bytecount);
-                    PagerNextPage(cur, thefile, theline, &bytecount, 
-                         totalbytes);
+                    PagerSeekPage(text, 0);
+                    PagerNextPage(cur, text, totalbytes);
                }
                break;
 
           case '$':
-               if (bytecount < totalbytes)
-                    do
-                         PagerNextPage(cur, thefile, theline, &bytecount,
-                              totalbytes);
-                    while (bytecount < totalbytes);
+               /* Stop if the file got shorter */
+               if (text->pos.bytecount < totalbytes)
+                    do {
+                         before = text->pos.bytecount;
+                         PagerNextPage(cur, text, totalbytes);
+                    } while (text->pos.bytecount < totalbytes &&
+			     text->pos.bytecount > before);
 
                break;
 
@@ -690,7 +854,7 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	       }
 	       if (!RCprintCommand(GlobalRC, GSgetLocalView(gs),
 		   localfile, command, sizeof(command)) ||
-		   !strncasecmp(command, "- none -", 8) || 
+		   !ASCIIncasecmp(command, "- none -", 8) || 
 		   strlen(command) == 0) {
 		    CursesErrorMsg(Gtxt("Sorry, no method to print this document",156));
 		    touchwin(stdscr);
@@ -723,8 +887,8 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	       Download_file(gs);
 	       wclear(stdscr);
 	       PagerTitles(cur, gs, totalbytes);
-	       PagerSeekPage(thefile, currentpage-1, &bytecount);
-	       PagerNextPage(cur, thefile, theline, &bytecount, totalbytes);
+	       PagerSeekPage(text, currentpage-1);
+	       PagerNextPage(cur, text, totalbytes);
 
 	       break;
 
@@ -742,8 +906,8 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	       GSmail(gs);
 	       wclear(stdscr);
 	       PagerTitles(cur, gs, totalbytes);
-	       PagerSeekPage(thefile, currentpage-1, &bytecount);
-	       PagerNextPage(cur, thefile, theline, &bytecount, totalbytes);
+	       PagerSeekPage(text, currentpage-1);
+	       PagerNextPage(cur, text, totalbytes);
 	       break;
 
 	  case '/':
@@ -755,6 +919,8 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 	       }
 	       free(slashstring);
 	       slashstring = newstring;
+	       free(slashdisplay);
+	       slashdisplay = NULL;
 
 	       if ((CURGetOneOption(CursesScreen, "",
 				   Gtxt("Search text for:",141), 
@@ -772,36 +938,36 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
                     break;
 	       }
 
+	       if (slashdisplay == NULL)
+		    slashdisplay = CHRlocaltodisplay(slashstring);
+
 	       savedpagenum = currentpage;
 
 	       if (ch == '/')
-		    PagerSeekPage(thefile, currentpage-1, &bytecount);
+		    PagerSeekPage(text, currentpage-1);
 
-	       if (!PagerSearch(thefile, theline, &bytecount, slashstring)) {
+	       if (!PagerSearch(text, slashdisplay)) {
 		    CursesErrorMsg(Gtxt("Couldn't find text",82));
 		    touchwin(stdscr);
-		    PagerSeekPage(thefile, savedpagenum-1, &bytecount);
-		    PagerNextPage(cur, thefile, theline, &bytecount, 
-                         totalbytes);
+		    PagerSeekPage(text, savedpagenum-1);
+		    PagerNextPage(cur, text, totalbytes);
 		    touchwin(stdscr);
 		    break;
 	       }
 
 	       /* We found it... */
-	       PagerSeekPage(thefile, currentpage-1, &bytecount);
-	       PagerNextPage(cur, thefile, theline, &bytecount, totalbytes);
+	       PagerSeekPage(text, currentpage-1);
+	       PagerNextPage(cur, text, totalbytes);
 	       touchwin(stdscr);
 	       break;
 
 #ifdef KEY_RESIZE
 	  case KEY_RESIZE:
 	       /* Show the text from the same place in the file */
-	       linesize = COLS + 1;
-	       theline = (char *) STRalloc(theline, (size_t) linesize);
 	       wclear(stdscr);
 	       PagerTitles(cur, gs, totalbytes);
-	       PagerSeekPage(thefile, currentpage-1, &bytecount);
-	       PagerNextPage(cur, thefile, theline, &bytecount, totalbytes);
+	       PagerSeekPage(text, currentpage-1);
+	       PagerNextPage(cur, text, totalbytes);
 	       break;
 #endif
 
@@ -815,8 +981,8 @@ PagerBuiltin(CursesObj *cur, GopherObj *gs)
 
      /*** Clean up.. ***/
 
-     fclose(thefile);
-     free(theline);
+     fclose(text->file);
+     free(text);
      PagePosFree();
 }
 

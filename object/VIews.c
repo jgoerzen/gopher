@@ -73,6 +73,8 @@
 #include "Malloc.h"
 #include "String.h"
 #include "BLblock.h"
+#include "util.h"
+#include "CHRset.h"
 
 
 static const char *const ANSILangs[] = {
@@ -111,6 +113,7 @@ static const char *const ANSILangEn[] = {
 const char *
 VIprettyLang(VIewobj *vi, const char *currentlang)
 {
+     static char *name = NULL;
      int i;
      char *cp = VIgetLang(vi);
 
@@ -120,8 +123,12 @@ VIprettyLang(VIewobj *vi, const char *currentlang)
 	  if (ANSILangs[i] == NULL)
 	       return(NULL);
 
-	  if (strcasecmp(ANSILangs[i], cp) == 0)
-	       return(ANSILangEn[i]);
+	  if (ASCIIcasecmp(ANSILangs[i], cp) == 0) {
+	       /* The names in this file are in ISO-8859-1 */
+	       free(name);
+	       name = CHRtoutf8(ANSILangEn[i], CHRlookup("iso-8859-1"));
+	       return(name);
+	  }
      }	  
 }
 
@@ -304,7 +311,7 @@ VIAfromBL(VIewArray *via, Blockobj *bl)
      VIewobj   *vi;
 
      cp = BLgetName(bl);
-     if (cp == NULL || strcasecmp(cp, "VIEWS") != 0)
+     if (cp == NULL || ASCIIcasecmp(cp, "VIEWS") != 0)
 	  return;
 
      vi  = VInew();

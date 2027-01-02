@@ -704,6 +704,7 @@ enable_option_checking
 enable_debug
 enable_socks
 enable_locale
+enable_utf8
 enable_datadir
 enable_port
 enable_dl
@@ -1341,6 +1342,7 @@ Optional Features:
   --disable-debug         controls whether debug text is compilied in
   --enable-socks          use socks library, requires -lsocks
   --enable-locale         use international localized msgs for the client
+  --disable-utf8          show bytes as they are, instead of UTF-8 text
   --enable-datadir=dir    enable custom datadir (/gopher-data)
   --enable-port=portnum   enable custom port (70)
   --enable-dl=dlpathname  use Tim Cook's dl databases
@@ -4139,6 +4141,17 @@ fi
 
 
 ######################################################################
+# Check whether --enable-utf8 was given.
+if test ${enable_utf8+y}
+then :
+  enableval=$enable_utf8; UTF8="$enableval"
+else case e in #(
+  e) UTF8="yes" ;;
+esac
+fi
+
+
+######################################################################
 
 GOPHER_DATA="/gopher-data"
 # Check whether --enable-datadir was given.
@@ -4487,7 +4500,198 @@ fi
 
 
 
-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -lcurses" >&5
+
+if test "$UTF8" != no; then
+  WIDECURSES=""
+  for lib in ncursesw cursesw curses ncurses; do
+    as_ac_Lib=`printf '%s\n' "ac_cv_lib_$lib""_wadd_wch" | sed "$as_sed_sh"`
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for wadd_wch in -l$lib" >&5
+printf %s "checking for wadd_wch in -l$lib... " >&6; }
+if eval test \${$as_ac_Lib+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e) ac_check_lib_save_LIBS=$LIBS
+LIBS="-l$lib  $LIBS"
+cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+
+/* Override any GCC internal prototype to avoid an error.
+   Use char because int might match the return type of a GCC
+   builtin and then its argument prototype would still apply.
+   The 'extern "C"' is for builds by C++ compilers;
+   although this is not generally supported in C code supporting it here
+   has little cost and some practical benefit (sr 110532).  */
+#ifdef __cplusplus
+extern "C"
+#endif
+char wadd_wch (void);
+int
+main (void)
+{
+return wadd_wch ();
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  eval "$as_ac_Lib=yes"
+else case e in #(
+  e) eval "$as_ac_Lib=no" ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+LIBS=$ac_check_lib_save_LIBS ;;
+esac
+fi
+eval ac_res=\$$as_ac_Lib
+	       { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $ac_res" >&5
+printf '%s\n' "$ac_res" >&6; }
+if eval test \"x\$"$as_ac_Lib"\" = x"yes"
+then :
+  WIDECURSES="$lib"
+fi
+
+    test -n "$WIDECURSES" && break
+  done
+  UTF8=yes
+
+  for ac_func in setlocale nl_langinfo wcwidth
+do :
+  as_ac_var=`printf '%s\n' "ac_cv_func_$ac_func" | sed "$as_sed_sh"`
+ac_fn_c_check_func "$LINENO" "$ac_func" "$as_ac_var"
+if eval test \"x\$"$as_ac_var"\" = x"yes"
+then :
+  cat >>confdefs.h <<_ACEOF
+#define `printf '%s\n' "HAVE_$ac_func" | sed "$as_sed_cpp"` 1
+_ACEOF
+ :
+else case e in #(
+  e) UTF8=no ;;
+esac
+fi
+
+done
+  if test -z "$WIDECURSES" || test "$UTF8" = no; then
+    UTF8=no
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: WARNING: Building without UTF-8 support, since it needs setlocale(), nl_langinfo(), wcwidth(), and a curses library with wide characters." >&5
+printf '%s\n' "$as_me: WARNING: Building without UTF-8 support, since it needs setlocale(), nl_langinfo(), wcwidth(), and a curses library with wide characters." >&2;}
+  fi
+fi
+
+if test "$UTF8" = yes; then
+
+printf '%s\n' "#define GOPHER_UTF8 1" >>confdefs.h
+
+  LIBS="-l$WIDECURSES $LIBS"
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for library containing tgetent" >&5
+printf %s "checking for library containing tgetent... " >&6; }
+if test ${ac_cv_search_tgetent+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e) ac_func_search_save_LIBS=$LIBS
+cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+
+/* Override any GCC internal prototype to avoid an error.
+   Use char because int might match the return type of a GCC
+   builtin and then its argument prototype would still apply.
+   The 'extern "C"' is for builds by C++ compilers;
+   although this is not generally supported in C code supporting it here
+   has little cost and some practical benefit (sr 110532).  */
+#ifdef __cplusplus
+extern "C"
+#endif
+char tgetent (void);
+int
+main (void)
+{
+return tgetent ();
+  ;
+  return 0;
+}
+_ACEOF
+for ac_lib in '' tinfow tinfo termcap
+do
+  if test -z "$ac_lib"; then
+    ac_res="none required"
+  else
+    ac_res=-l$ac_lib
+    LIBS="-l$ac_lib  $ac_func_search_save_LIBS"
+  fi
+  if ac_fn_c_try_link "$LINENO"
+then :
+  ac_cv_search_tgetent=$ac_res
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext
+  if test ${ac_cv_search_tgetent+y}
+then :
+  break
+fi
+done
+if test ${ac_cv_search_tgetent+y}
+then :
+
+else case e in #(
+  e) ac_cv_search_tgetent=no ;;
+esac
+fi
+rm conftest.$ac_ext
+LIBS=$ac_func_search_save_LIBS ;;
+esac
+fi
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $ac_cv_search_tgetent" >&5
+printf '%s\n' "$ac_cv_search_tgetent" >&6; }
+ac_res=$ac_cv_search_tgetent
+if test "$ac_res" != no
+then :
+  test "$ac_res" = "none required" || LIBS="$ac_res $LIBS"
+
+fi
+
+
+      ICONV=no
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for iconv_open" >&5
+printf %s "checking for iconv_open... " >&6; }
+  old_LIBS="$LIBS"
+  for lib in "" "-liconv"; do
+    LIBS="$old_LIBS $lib"
+    cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+#include <iconv.h>
+int
+main (void)
+{
+return iconv_open("UTF-8", "ISO-8859-2") == (iconv_t) 0;
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  ICONV=yes
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+    test $ICONV = yes && break
+  done
+  if test $ICONV = yes; then
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: yes $lib" >&5
+printf '%s\n' "yes $lib" >&6; }
+
+printf '%s\n' "#define HAVE_ICONV 1" >>confdefs.h
+
+  else
+    { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf '%s\n' "no" >&6; }
+    LIBS="$old_LIBS"
+  fi
+else
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -lcurses" >&5
 printf %s "checking for main in -lcurses... " >&6; }
 if test ${ac_cv_lib_curses_main+y}
 then :
@@ -4526,7 +4730,7 @@ then :
   CLIENTLIBS="$CLIENTLIBS -lcurses"
 fi
 
-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -ltermcap" >&5
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -ltermcap" >&5
 printf %s "checking for main in -ltermcap... " >&6; }
 if test ${ac_cv_lib_termcap_main+y}
 then :
@@ -4565,6 +4769,7 @@ then :
   CLIENTLIBS="$CLIENTLIBS -ltermcap"
 fi
 
+fi
 
 ac_header_dirent=no
 for ac_hdr in dirent.h sys/ndir.h sys/dir.h ndir.h; do
@@ -4943,6 +5148,24 @@ ac_fn_c_check_header_compile "$LINENO" "libgen.h" "ac_cv_header_libgen_h" "$ac_i
 if test "x$ac_cv_header_libgen_h" = xyes
 then :
   printf '%s\n' "#define HAVE_LIBGEN_H 1" >>confdefs.h
+
+fi
+ac_fn_c_check_header_compile "$LINENO" "langinfo.h" "ac_cv_header_langinfo_h" "$ac_includes_default"
+if test "x$ac_cv_header_langinfo_h" = xyes
+then :
+  printf '%s\n' "#define HAVE_LANGINFO_H 1" >>confdefs.h
+
+fi
+ac_fn_c_check_header_compile "$LINENO" "wchar.h" "ac_cv_header_wchar_h" "$ac_includes_default"
+if test "x$ac_cv_header_wchar_h" = xyes
+then :
+  printf '%s\n' "#define HAVE_WCHAR_H 1" >>confdefs.h
+
+fi
+ac_fn_c_check_header_compile "$LINENO" "iconv.h" "ac_cv_header_iconv_h" "$ac_includes_default"
+if test "x$ac_cv_header_iconv_h" = xyes
+then :
+  printf '%s\n' "#define HAVE_ICONV_H 1" >>confdefs.h
 
 fi
 
@@ -5703,7 +5926,8 @@ fi
 
 
 
-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -lcurses" >&5
+if test "$UTF8" = no; then
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -lcurses" >&5
 printf %s "checking for main in -lcurses... " >&6; }
 if test ${ac_cv_lib_curses_main+y}
 then :
@@ -5745,7 +5969,7 @@ then :
 
 fi
 
-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -ltermcap" >&5
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for main in -ltermcap" >&5
 printf %s "checking for main in -ltermcap... " >&6; }
 if test ${ac_cv_lib_termcap_main+y}
 then :
@@ -5787,6 +6011,7 @@ then :
 
 fi
 
+fi
 ac_fn_c_check_func "$LINENO" "bzero" "ac_cv_func_bzero"
 if test "x$ac_cv_func_bzero" = xyes
 then :

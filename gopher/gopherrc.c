@@ -195,6 +195,7 @@
 #include "patchlevel.h"
 #include "compatible.h"
 #include "fileio.h"
+#include "util.h"
 #include "Stat.h"		/* For testing times of globalrc file */
 
 #include <stdio.h>
@@ -381,7 +382,7 @@ RCMAviewSearch(RCMAarray *rcma, const char *view)
 	  temp = RCMAgetEntry(rcma,i);
 	  
 	  name = RCMgetView(temp);
-	  if (name != NULL && strncasecmp(view, name, len)==0 &&
+	  if (name != NULL && ASCIIncasecmp(view, name, len)==0 &&
 	      strlen(name) == len)
 	       return(i);
      }
@@ -520,6 +521,8 @@ RCnew(void)
 
      rc->SearchBolding = TRUE;
      rc->ANSIprinter   = FALSE;
+     rc->Charset       = STRnew();
+     rc->Hostsets      = NULL;
 
 #ifdef SECURE_MAPS_GLOBALRC_ONLY
      SettingRCdefs = TRUE;
@@ -531,6 +534,161 @@ RCnew(void)
 
      return(rc);
 }
+
+
+/*
+ * Set the character set for text from servers that isn't UTF-8.  An empty
+ * name is for the default.
+ *
+ * Returns FALSE if we don't support it, and changes nothing but the name.
+ */
+
+boolean
+RCsetCharset(RCobj *rc, const char *name)
+{
+     const CHRset *set;
+
+     STRset(rc->Charset, name);
+     if (CHRgetmode() == CHR_RAW)
+	  return(TRUE);
+
+     set = (*name == '\0') ? NULL : CHRlookup(name);
+     if (set == NULL && *name != '\0')
+	  return(FALSE);
+     CHRsetfallback(set);
+     return(TRUE);
+}
+
+
+/*
+ * Set the character set of a server from text such as "host:70 koi8-r".
+ * The port is optional.  This replaces an earlier line for the same server.
+ *
+ * Returns FALSE if something is wrong with the text, or we don't support the
+ * character set.
+ */
+
+boolean
+RCsetHostset(RCobj *rc, const char *line)
+{
+     struct hostset_struct *hs, **end;
+     size_t     len = strcspn(line, " \t");
+     const char *name = line + len + strspn(line + len, " \t");
+     const char *colon;
+     char       *host;
+     int        port = 0;
+
+     if (len == 0 || *name == '\0')
+	  return(FALSE);
+
+     host = STRdupl(line);
+     host[len] = '\0';
+
+     /* An IPv6 address has more than one colon, and needs brackets if there's
+	a port */
+     colon = strrchr(host, ':');
+     if (colon != NULL && (colon == strchr(host, ':') ||
+			   (colon > host && colon[-1] == ']'))) {
+	  len  = (size_t) (colon - host);
+	  port = atoi(colon + 1);
+	  if (len == 0 || port < 1 || port > 65535 ||
+	      strspn(colon + 1, "0123456789") != strlen(colon + 1)) {
+	       free(host);
+	       return(FALSE);
+	  }
+	  host[len] = '\0';
+     }
+     len = strlen(host);
+     if (*host == '[' && host[len - 1] == ']') {
+	  memmove(host, host + 1, len - 2);
+	  host[len - 2] = '\0';
+     }
+
+     for (end = &rc->Hostsets; (hs = *end) != NULL; end = &hs->next)
+	  if (hs->port == port && ASCIIcasecmp(hs->host, host) == 0)
+	       break;
+     if (hs == NULL) {
+	  hs = (struct hostset_struct *) STRalloc(NULL, sizeof(*hs));
+	  hs->host = host;
+	  hs->port = port;
+	  hs->next = NULL;
+	  *end = hs;
+     } else {
+	  free(host);
+	  free(hs->name);
+     }
+
+     hs->name = STRdupl(name);
+     hs->set  = (CHRgetmode() == CHR_RAW) ? NULL : CHRlookup(name);
+     return(hs->set != NULL || CHRgetmode() == CHR_RAW);
+}
+
+
+/*
+ * Get the character set of a server, or NULL if there isn't one in gopherrc.
+ * A line with the port wins over one without it.
+ */
+
+const CHRset *
+RCgetHostset(RCobj *rc, const char *host, int port)
+{
+     const struct hostset_struct *hs;
+     const CHRset *set = NULL;
+
+     if (host == NULL)
+	  return(NULL);
+
+     for (hs = rc->Hostsets; hs != NULL; hs = hs->next)
+	  if (ASCIIcasecmp(hs->host, host) == 0) {
+	       if (hs->port == port && hs->set != NULL)
+		    return(hs->set);
+	       if (hs->port == 0)
+		    set = hs->set;
+	  }
+     return(set);
+}
+
+
+/*
+ * Write the lines for HostCharset
+ */
+
+static void
+RCwriteHostsets(RCobj *rc, FileIO *rcfile)
+{
+     const struct hostset_struct *hs;
+     boolean brackets;
+     char    port[16];
+
+     for (hs = rc->Hostsets; hs != NULL; hs = hs->next) {
+	  brackets = strchr(hs->host, ':') != NULL;
+	  FIOwritestring(rcfile, "HostCharset: ");
+	  FIOwritestring(rcfile, brackets ? "[" : "");
+	  FIOwritestring(rcfile, hs->host);
+	  FIOwritestring(rcfile, brackets ? "]" : "");
+	  if (hs->port != 0) {
+	       /* The buffer has room for any int */
+	       (void) BUFprintf(port, sizeof(port), ":%d", hs->port);
+	       FIOwritestring(rcfile, port);
+	  }
+	  FIOwritestring(rcfile, " ");
+	  FIOwritestring(rcfile, hs->name);
+	  FIOwritestring(rcfile, "\n");
+     }
+}
+
+
+/*
+ * Complain about a line in the gopherrc file
+ */
+
+static void
+RCbadline(const char *line)
+{
+     printf(Gtxt("Warning, bad line in gopherrc: %s\n",215), line);
+     sleep(2);
+}
+
 
 
 static FileIO *
@@ -556,6 +714,7 @@ void
 RCfromFile(RCobj *rc, FileIO *rcfio)
 {
      char inputline[RCLINESIZE];
+     char *title;
 
      while (FIOreadline(rcfio, inputline, sizeof(inputline))) {
 
@@ -563,39 +722,46 @@ RCfromFile(RCobj *rc, FileIO *rcfio)
 	       continue;
 
 	  ZapCRLF(inputline);
-	  if (strncasecmp(inputline, "bookmarks:", 9)==0) {
+	  if (ASCIIncasecmp(inputline, "bookmarks:", 9)==0) {
 	      
 	       if (RCgetBookmarkDir(rc) == NULL)
 		    RCinitBookmarkDir(rc, 32);
 	       
 	       GDfromLink(RCgetBookmarkDir(rc), rcfio, "localhost", 70);
 	       
-	       GDsetTitle(RCgetBookmarkDir(rc), Gtxt("Bookmarks",67));
-	  } else if (strncasecmp(inputline, "home:",5)==0) {
+	       title = CHRlocaltodisplay(Gtxt("Bookmarks",67));
+	       GDsetTitle(RCgetBookmarkDir(rc), title);
+	       free(title);
+	  } else if (ASCIIncasecmp(inputline, "home:",5)==0) {
 	       if (RCgetHome(rc) == NULL) {
 		    RCsetHome(rc, GSnew());
 		    GSfromLink(RCgetHome(rc), rcfio, "localhost", 70);
 	       }
-	  } else if (strncasecmp(inputline, "searchbolding: ",15)==0) {
-	       if (strcasecmp(inputline+15, "yes")==0)
+	  } else if (ASCIIncasecmp(inputline, "searchbolding: ",15)==0) {
+	       if (ASCIIcasecmp(inputline+15, "yes")==0)
 		    RCsetSearchBolding(rc, TRUE);
 	       else
 		    RCsetSearchBolding(rc, FALSE);
-	  } else if (strncasecmp(inputline, "useansiprinter: ", 16) == 0) {
-	       if (strcasecmp(inputline+16, "yes") == 0)
+	  } else if (ASCIIncasecmp(inputline, "useansiprinter: ", 16) == 0) {
+	       if (ASCIIcasecmp(inputline+16, "yes") == 0)
 		    RCsetANSIprinter(rc, TRUE);
 	       else
 		    RCsetANSIprinter(rc, FALSE);
+	  } else if (ASCIIncasecmp(inputline, "charset:", 8) == 0) {
+	       if (!RCsetCharset(rc, skip_whitespace(inputline+8)))
+		    RCbadline(inputline);
+	  } else if (ASCIIncasecmp(inputline, "hostcharset:", 12) == 0) {
+	       if (!RCsetHostset(rc, skip_whitespace(inputline+12)))
+		    RCbadline(inputline);
 #ifdef SECURE_MAPS_GLOBALRC_ONLY
-	  } else if (strncasecmp(inputline, "map: ", 5)==0 &&
+	  } else if (ASCIIncasecmp(inputline, "map: ", 5)==0 &&
 		     (SettingRCdefs || !(SecureMode || NoShellMode))) {
 #else
-	  } else if (strncasecmp(inputline, "map: ", 5)==0) {
+	  } else if (ASCIIncasecmp(inputline, "map: ", 5)==0) {
 #endif
 	       if (RCMAfromLine(rc->commands, inputline+5) == FALSE) {
 		    /** Error parsing **/
-		    printf(Gtxt("Warning, bad line in gopherrc: %s\n",215), inputline);
-		    sleep(2);
+		    RCbadline(inputline);
 	       }
 	  }
 
@@ -628,7 +794,8 @@ RCsetprogram(RCobj *rc, const char *view, const char *value, boolean print,
      if (strpbrk(value, print ? "\r\n" : ",\r\n") != NULL)
 	  return(FALSE);
 
-     if (strncasecmp(value, "builtin", 7) == 0 || strstr(value, "%s") != NULL)
+     if (ASCIIncasecmp(value, "builtin", 7) == 0 ||
+	 strstr(value, "%s") != NULL)
 	  addfile = FALSE;
      if (!BUFprintf(command, sizeof(command), "%s%s", value,
 		    addfile ? " %s" : ""))
@@ -811,7 +978,7 @@ RCsetdefs(RCobj *rc)
 	  exit(-1);
      }
 
-     image = strncasecmp(IMAGE_COMMAND, "- none -", 8) == 0 ? "" : printer;
+     image = ASCIIncasecmp(IMAGE_COMMAND, "- none -", 8) == 0 ? "" : printer;
 
      if (!RCMAsetCommands(rc->commands, "Text", PAGER_COMMAND, printer) ||
 	 !RCMAsetCommands(rc->commands, "Text/plain", PAGER_COMMAND,
@@ -898,6 +1065,13 @@ RCtoFile(RCobj *rc)
 	  else
 	       FIOwritestring(rcfile, "no\n");
      }
+
+     if (RCgetCharset(rc) != NULL && *RCgetCharset(rc) != '\0') {
+	  FIOwritestring(rcfile, "Charset: ");
+	  FIOwritestring(rcfile, RCgetCharset(rc));
+	  FIOwritestring(rcfile, "\n");
+     }
+     RCwriteHostsets(rc, rcfile);
 
      if (RCgetHome(rc) != NULL) {
 	  FIOwritestring(rcfile, "\nhome:\n");

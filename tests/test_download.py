@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import GOPHER_UTF8, UTF8, needs_utf8
+
 TEXT = b"line one\r\nline two\r\n.\r\n"
 SAVED = b"line one\nline two\n"
 
@@ -31,11 +33,12 @@ def download(server, start_client, tmp_path):
     program.write_text(SZ)
     program.chmod(0o755)
 
-    def run(title, selector):
+    def run(title, selector, **env):
         server.items[selector] = TEXT
         server.menu((b"0" + title, selector))
         client = start_client(
-            PATH=f"{bindir}:{os.environ['PATH']}", OUT=str(tmp_path))
+            PATH=f"{bindir}:{os.environ['PATH']}", OUT=str(tmp_path),
+            **env)
         client.send(b"D")
         client.expect(b"Choose a download method")
         client.send(b"\r")
@@ -228,3 +231,13 @@ def test_removed_directory(server, start_client, tmp_path):
     client.send(b"Q")
     assert client.wait() == 0
     assert b"/item" not in server.requests
+
+
+@needs_utf8
+@pytest.mark.skipif(not GOPHER_UTF8, reason="built without UTF-8 support")
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_charset(download, prefix, encoding):
+    """The name is in the character set of the locale."""
+    name = prefix + "\u00e9"
+    args = download(b"title", b"/" + name.encode(encoding), LC_ALL=UTF8)
+    assert args == [name]

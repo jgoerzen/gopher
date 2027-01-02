@@ -13,6 +13,10 @@
 #include "download.h"
 
 void UNIXfile(char *fname);
+char *LocalName(const char *text, const CHRset *set);
+const CHRset *HostCharset(GopherObj *gs);
+const char *DisplayedTitle(GopherObj *gs);
+char *ServerText(const char *typed, GopherObj *gs);
 void VMSfile(char *fname);
 int outchar(int c);
 int twirl(void);
